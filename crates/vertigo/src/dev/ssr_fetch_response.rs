@@ -74,11 +74,18 @@ impl SsrFetchCache {
     ///
     /// Requests that only the token tells apart are left out, and the browser fetches them
     /// itself. One of them would otherwise get the response of the other.
+    ///
+    /// So are the requests the server got no response to (`SsrFetchResponse::Err`, f. ex. a
+    /// timeout of a busy server): the browser tries them again, rather than showing the error
+    /// till the page is reloaded.
     pub fn new(data: &BTreeMap<SsrFetchRequest, SsrFetchResponse>) -> SsrFetchCache {
         let mut responses = BTreeMap::new();
         let mut ambiguous = Vec::new();
 
         for (request, response) in data {
+            if let SsrFetchResponse::Err { .. } = response {
+                continue;
+            }
             let request = request.as_in_page();
             if responses
                 .insert(request.clone(), response.clone())
@@ -136,6 +143,26 @@ mod tests {
             Some(SsrFetchResponse::Ok { status, .. }) => Some(*status),
             _ => None,
         }
+    }
+
+    #[test]
+    fn a_request_without_a_response_is_left_for_the_browser() {
+        let failed = SsrFetchRequest {
+            url: "/api/slow".to_string(),
+            ..request(&[])
+        };
+        let cache = SsrFetchCache::new(&BTreeMap::from([
+            (request(&[]), response(200)),
+            (
+                failed.clone(),
+                SsrFetchResponse::Err {
+                    message: "Error send: Timeout while waiting for response".to_string(),
+                },
+            ),
+        ]));
+
+        assert_eq!(status(cache.get(&request(&[]))), Some(200));
+        assert!(cache.get(&failed).is_none());
     }
 
     #[test]

@@ -19,6 +19,9 @@
 
 ### Fixed
 
+* A request the server-side rendering got no response to - f. ex. a timeout of a busy server -
+  stays out of the page's fetch cache, so the browser fetches it itself after hydration. Before,
+  the browser took the error from the page and showed it till the page was reloaded.
 * vertigo-testing: with `E2E_HEADLESS=0` on a screen scaled up the window didn't fit it, so the
   page was smaller than headless and cut off: screenshots of an element in part out of view
   were clipped, and the pointer aimed at its middle went elsewhere. Chrome now gets
