@@ -5,14 +5,14 @@ use std::{
     ops::Deref,
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::Value;
 use thirtyfour::{BrowserLogEntry, By, Key, WebDriver, WebElement, prelude::ElementQueryable};
 
-use crate::env::{Env, POLL, WAIT};
+use crate::env::{BOOT_WAIT, Env, POLL, WAIT};
 
 /// Wraps `getContext`, so that WebGL contexts are made with `preserveDrawingBuffer`, once a page,
 /// see [`Ctx::preserve_drawing_buffers`].
@@ -113,9 +113,11 @@ impl<E: Env> Ctx<E> {
 
     /// Until the WASM app mounts, the server-rendered page doesn't react to clicks or typing
     /// the way the app does, so tests interact with a page only after this. Hydration
-    /// publishes its report when the first DOM batch of the app arrives.
+    /// publishes its report when the first DOM batch of the app arrives. It waits up to
+    /// [`BOOT_WAIT`], as the browser downloads and compiles the wasm first.
     pub async fn wait_booted(&self) -> Result<()> {
-        self.wait_for(
+        poll_until(
+            BOOT_WAIT,
             "the app to start (window.__vertigo_hydration)",
             async || {
                 let booted = self.js("return window.__vertigo_hydration != null").await?;
@@ -126,25 +128,13 @@ impl<E: Env> Ctx<E> {
     }
 
     /// Polls `check` until it returns a value. Errors count as "not yet" (an element vertigo
-    /// replaced in the meantime is stale) until the time limit passes.
+    /// replaced in the meantime is stale) until the time limit [`WAIT`] passes.
     pub async fn wait_for<T>(
         &self,
         what: &str,
-        mut check: impl AsyncFnMut() -> Result<Option<T>>,
+        check: impl AsyncFnMut() -> Result<Option<T>>,
     ) -> Result<T> {
-        let deadline = Instant::now() + WAIT;
-        loop {
-            let result = check().await;
-            let timed_out = Instant::now() > deadline;
-            match result {
-                Ok(Some(value)) => return Ok(value),
-                Ok(None) if timed_out => bail!("timed out waiting for {what}"),
-                Err(err) if timed_out => {
-                    return Err(err.context(format!("timed out waiting for {what}")));
-                }
-                _ => tokio::time::sleep(POLL).await,
-            }
-        }
+        poll_until(WAIT, what, check).await
     }
 
     pub async fn js(&self, script: &str) -> Result<Value> {
@@ -550,9 +540,92 @@ pub fn xpath_literal(text: &str) -> String {
     }
 }
 
+/// Polls `check` every [`POLL`] until it returns a value, for `limit` at most. Errors count as
+/// "not yet" until then, and the last one is kept in the error of the time out.
+async fn poll_until<T>(
+    limit: Duration,
+    what: &str,
+    mut check: impl AsyncFnMut() -> Result<Option<T>>,
+) -> Result<T> {
+    let deadline = Instant::now() + limit;
+    loop {
+        let result = check().await;
+        let timed_out = Instant::now() > deadline;
+        match result {
+            Ok(Some(value)) => return Ok(value),
+            Ok(None) if timed_out => bail!("timed out waiting for {what}"),
+            Err(err) if timed_out => {
+                return Err(err.context(format!("timed out waiting for {what}")));
+            }
+            _ => tokio::time::sleep(POLL).await,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{normalize, xpath_literal};
+    use std::time::{Duration, Instant};
+
+    use anyhow::{Result, anyhow, bail};
+
+    use super::{normalize, poll_until, xpath_literal};
+    use crate::env::{BOOT_WAIT, WAIT};
+
+    fn block_on<T>(future: impl Future<Output = T>) -> Result<T> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()?;
+        Ok(runtime.block_on(future))
+    }
+
+    #[test]
+    fn the_app_has_longer_to_start_than_an_element_to_show() {
+        assert!(BOOT_WAIT > WAIT);
+    }
+
+    #[test]
+    fn polling_gives_the_value_once_it_is_there() -> Result<()> {
+        let mut checks = 0;
+        let value = block_on(poll_until(
+            Duration::from_secs(5),
+            "the third check",
+            async || {
+                checks += 1;
+                Ok((checks == 3).then_some("there"))
+            },
+        ))??;
+        assert_eq!(value, "there");
+        assert_eq!(checks, 3);
+        Ok(())
+    }
+
+    #[test]
+    fn polling_gives_up_after_its_own_limit() -> Result<()> {
+        let limit = Duration::from_millis(300);
+        let started = Instant::now();
+        let Err(error) = block_on(poll_until(limit, "nothing", async || Ok(None::<()>)))? else {
+            bail!("nothing ever comes, yet polling gave a value");
+        };
+        assert_eq!(error.to_string(), "timed out waiting for nothing");
+        assert!(started.elapsed() >= limit);
+        assert!(started.elapsed() < WAIT);
+        Ok(())
+    }
+
+    #[test]
+    fn polling_keeps_the_last_error_when_it_gives_up() -> Result<()> {
+        let Err(error) = block_on(poll_until(
+            Duration::from_millis(200),
+            "a fresh element",
+            async || Err::<Option<()>, _>(anyhow!("stale element")),
+        ))?
+        else {
+            bail!("the element stays stale, yet polling gave a value");
+        };
+        assert_eq!(error.to_string(), "timed out waiting for a fresh element");
+        assert_eq!(error.root_cause().to_string(), "stale element");
+        Ok(())
+    }
 
     #[test]
     fn normalize_collapses_whitespace() {

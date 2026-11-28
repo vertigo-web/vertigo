@@ -21,6 +21,10 @@ use thirtyfour::{
 
 /// Time limit of element queries and of the `Ctx::wait_*` helpers.
 pub const WAIT: Duration = Duration::from_secs(10);
+/// Time limit of `Ctx::wait_booted`, and so of `Ctx::open` and `Ctx::reload`. Before the app
+/// starts, the browser downloads and compiles its wasm, which takes longer the bigger the app,
+/// in a debug build and with several tests running at once, than an element takes to show.
+pub const BOOT_WAIT: Duration = Duration::from_secs(30);
 pub const POLL: Duration = Duration::from_millis(100);
 
 /// The environment of one suite: started once, before the first test that needs it, shared by
