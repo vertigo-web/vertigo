@@ -21,7 +21,7 @@ pub mod runner;
 pub mod serve;
 
 pub use ctx::{Ctx, HydrationReport, normalize, xpath_literal};
-pub use env::{ChromeConfig, Core, Env, POLL, Settings, WAIT, free_port};
+pub use env::{BOOT_WAIT, ChromeConfig, Core, Env, POLL, Settings, WAIT, free_port};
 pub use runner::{Body, TestCase, TestFuture, known_failures, run_suite};
 
 pub use reqwest;

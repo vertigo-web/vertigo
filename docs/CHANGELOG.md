@@ -161,6 +161,10 @@
   (200 for a route the app has): a page from before a deploy, kept by a browser or a cache, asks
   for a script of the previous build, and a cache on the way (nginx, a CDN) kept the page under
   the script's name.
+* vertigo-testing: a test failed with `timed out waiting for the app to start` when the browser
+  took over 10 s to download and compile the wasm, as for a debug build of a big app with several
+  tests running at once. `Ctx::wait_booted`, and so `Ctx::open` and `Ctx::reload`, waits up to the
+  new `BOOT_WAIT` (30 s) for the app; an element is still waited for up to `WAIT` (10 s).
 
 ## 0.14.5 - 2026-11-21
 
