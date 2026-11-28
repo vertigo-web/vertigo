@@ -23,7 +23,7 @@ Each test binary is one suite:
 
 ```toml
 [dev-dependencies]
-vertigo-testing = "0.14"
+vertigo-testing = "0.15"
 
 [[test]]
 name = "app"

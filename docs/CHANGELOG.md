@@ -1,170 +1,87 @@
 <!-- markdownlint-configure-file { "no-duplicate-heading": { "siblings_only": true } } -->
 
 <!-- markdownlint-disable-next-line first-line-h1 -->
-## Unreleased
+## 0.15.0 - 2026-11-28
+
+Apps draw with WebGL 2 and WebGPU and play sound from Rust, and get what a game needs of the
+browser: keys let go and repeated, the pointer locked, the whole screen. The browser makes
+pictures smaller with no decoders in the wasm, and `wasm_run.js` is a bootstrap of 0.6 KB, with
+the rest of vertigo's JavaScript coming once the page has loaded.
+
+The [0.15.0 release notes][notes-0150] carry the migration steps, the reasoning behind the
+breaking changes and an example of each new feature.
+
+### Breaking
+
+* An app needs vertigo-cli 0.15 to be built and served: an older `vertigo build` leaves out the
+  chunks `wasm_run.js` imports, and an older server's SSR lacks an import the wasm needs.
+* `KeyDownEvent` is `KeyboardEvent`, the old name kept as an alias, with a new field `repeat`: a
+  struct literal of it needs `repeat` or `..Default::default()`.
 
 ### Added
 
-* `image::resize`: a picture scaled down and encoded by the browser, f. ex. a photo from a phone
-  before it goes to the server. The browser reads the file in whatever format it shows, turned
-  as its camera wrote into it, draws it scaled on a canvas nobody sees and encodes that as a
-  JPEG, a PNG or a WebP. So an app needs no decoders and no encoder of its own, which for JPEG,
-  PNG, WebP and GIF are over 400 KB of wasm. A picture that fits can be kept as it is. The
-  browser's code for it is a chunk of its own (0.5 KB with brotli), loaded with the first
-  picture. On the server and in tests it fails, as there is no browser.
-* `on_focus_in` and `on_focus_out` on elements: the element, or one inside it, got the focus or
-  lost it - the DOM's `focusin` and `focusout`, which come from the children too, unlike
-  `on_focus` and `on_blur`. The focus going from one element inside to another comes as
-  `on_focus_out` and then `on_focus_in`, before the browser shows anything, so f. ex. the buttons
-  of a box show while the keyboard is on any of them.
-* `Driver::remember_focus`: the element with the focus is given it back when the `DropResource`
-  is dropped, if the focus got lost by then - f. ex. a dialog gives it back to the button that
-  opened it once it's closed, without scrolling the page to it. The focus moved to another
-  element meanwhile stays there, by a Tab or a click that closed a popup in its `on_blur` too.
+* `webgl::WebGl`: WebGL 2 on a `<canvas>` from Rust - buffers, programs, textures (also from
+  URLs), instanced drawing - with handles that let go of their objects when dropped.
+* `webgpu::WebGpu`: WebGPU on a `<canvas>` from Rust, shaped as wgpu - render and compute
+  pipelines, bind groups, textures (also from URLs), multisampling, reads back from the GPU.
+* `WebGl` and `WebGpu` tell the canvas's size (`on_resize`), a lost context given back
+  (`on_restore`) and none to be had (`on_unavailable`), and draw on fewer pixels (`bitmap_scale`).
+* `Driver::on_requested_frame`: a callback run once in the next frame, however often its
+  `FrameRequest` asked for it.
+* `audio`: `Sound` for short sounds played over each other, `Music` streamed, the volume of all of
+  it (`set_volume`, `set_muted`), and whether the browser lets the page make sound (`allowed`).
+* `image::resize`: a picture scaled down and encoded by the browser, with no decoders in the wasm.
+* `on_key_up` and `hook_key_up`, and `KeyboardEvent::repeat`: a press repeated by a key held down.
+* `hook_window_focus` and `hook_visibility` on elements: the window got or lost the focus, and the
+  page was shown or hidden.
+* Pointer lock: `DomElementRef::request_pointer_lock`, `Driver::exit_pointer_lock` and
+  `hook_pointer_lock`, with `PointerEvent::movement_x` and `movement_y`.
+* Fullscreen: `DomElementRef::request_fullscreen`, `Driver::exit_fullscreen` and `hook_fullscreen`.
+* `hook_pointer_down_outside` on elements: a press anywhere on the page but on the element, f. ex.
+  to close a popup.
+* `on_focus_in` and `on_focus_out` on elements: the focus came into the element or one inside it,
+  or left.
+* `Driver::remember_focus`: gives the focus back to the element that has it now when the returned
+  `DropResource` drops, f. ex. to the button that opened a dialog.
 * `Driver::local_storage_get`, `local_storage_set` and `local_storage_remove`: the browser's
-  `localStorage`, kept for the page's origin across visits. Unlike a cookie it isn't sent to the
-  server and holds megabytes, f. ex. for a draft kept. The server renders the page without it, so
-  a page reads it once the browser took the page over. A browser that refuses it to the page, or
-  has no room left, keeps nothing and tells why in the console. Off the browser, as in an app's
-  tests, it is a map of the thread.
-* `audio`: sound with Web Audio. `Sound` is a short sound, fetched and decoded once, played at
-  once when asked, over itself and anything else, at a volume of its own. `Music` streams as it
-  plays: played, paused, stopped, looped, with a volume of its own, and `Music::on_end` tells it
-  played to its end. `set_volume` and `set_muted` are of all of it. A browser lets a page make
-  sound only once the user clicked, pressed a key or touched it: music asked to play before starts
-  then, a sound played before isn't heard, and `allowed` tells when sound goes through. The
-  browser's code for it is a chunk of its own, loaded when a page first makes a sound.
-* Fullscreen: `DomElementRef::request_fullscreen` shows an element on the whole screen, in the
-  listener of a click or a key, `Driver::exit_fullscreen` leaves it, and `hook_fullscreen` on
-  elements tells when the element is shown there and no longer - also left by the browser on Esc.
-* Pointer lock: `DomElementRef::request_pointer_lock` locks the mouse's pointer to an element, in
-  the listener of a click or a key, `Driver::exit_pointer_lock` lets it go, and
-  `hook_pointer_lock` on elements tells when it's locked and let go - also by the browser on Esc,
-  which the page doesn't hear. `PointerEvent::movement_x` and `movement_y` tell how far the
-  pointer moved since its last event, all there is of its moves while it's locked, f. ex. for
-  a game to look around with the mouse.
-* `hook_window_focus` and `hook_visibility` on elements: the window got the focus or lost it,
-  and the page was shown or hidden, f. ex. for a game to let go of the keys it holds, whose key-ups
-  go elsewhere meanwhile, and to pause.
-* `on_key_up` and `hook_key_up`: a key let go, on the element with the focus or anywhere on the
-  page, as `on_key_down` and `hook_key_down` tell a key pressed. Both get a `KeyboardEvent`, whose
-  `repeat` tells a press repeated by the key held down from the first one, so a game acts once a
-  press and goes on moving while a key is held.
-* `hook_pointer_down_outside` on elements: a pointer pressed anywhere on the page but on the
-  element and what is in it, wherever that lies, f. ex. to close a popup. The press goes on to
-  what it fell on, so one click beside a menu closes it and starts what it does there.
-* `webgl::WebGl`: WebGL 2 on a `<canvas>` from Rust - buffers, vertex arrays, programs and the
-  locations of their uniforms, textures from pixels, and the state of drawing - with handles that
-  let their objects go when dropped. The calls of a transaction go to the browser at its end, with the
-  changes to the page, so a frame is drawn by calls made in `Driver::on_animation_frame`. Nothing
-  is asked back while drawing: a shader that doesn't compile is told in the console. The bitmap is
-  as big as the canvas on the screen; `WebGl::size` and `WebGl::on_resize` tell its size, and a
-  scene drawn once draws again in `on_resize` without the canvas showing it cleared. A context the
-  browser loses is asked back, and `WebGl::on_restore` makes the objects again. Instanced drawing
-  (`vertex_attrib_divisor`, `draw_arrays_instanced`, `draw_elements_instanced`) draws many objects
-  with a call or two, their matrices worked out in Rust and sent in one buffer. Textures take
-  images from URLs too (`texture_image_url`), put in when the browser has them, and
-  `WebGl::on_image_load` tells when, to draw again. `pixel_store` reads images flipped or with their
-  colors premultiplied by alpha, so mipmaps of see-through pictures don't darken their edges, an
-  image from a URL as it was asked for. `depth_mask` and `blend_func_separate` draw see-through
-  objects over the others. `WebGl::on_unavailable` tells a browser without WebGL 2, so the app
-  can draw another way. `WebGlOptions::bitmap_scale` draws on fewer pixels than the canvas has on
-  the screen, stretched over it, for a slow GPU, and `WebGl::set_bitmap_scale` changes it on the
-  context the canvas has, its objects kept. A canvas taken off the page loses its context at once,
-  so what it held on the GPU goes then, not when the browser collects the canvas. The browser's code
-  for it is in a chunk with WebGPU's, loaded when a page first uses either. The demo draws a cube
-  turning with it.
-* `Driver::on_requested_frame`: a callback for the next frame, run once each time the
-  `FrameRequest` it gives asks for it, however often that is before the frame - for a picture
-  drawn anew only when something changes.
-* vertigo-testing: `Ctx::preserve_drawing_buffers` has the WebGL contexts made from then on keep
-  what was drawn, so a test reads the picture back without the app keeping it for tests.
-* `webgpu::WebGpu`: WebGPU on a `<canvas>` from Rust, shaped as [wgpu](https://docs.rs/wgpu) but
-  cut down - buffers, 2D textures from pixels, samplers, WGSL shader modules, render and compute
-  pipelines with the layouts WebGPU finds in their shaders, bind groups, and render and compute
-  passes - with handles that let their objects go when dropped. The calls of a transaction go to
-  the browser at its end, as those of `WebGl` do, and the passes of a batch to the GPU in one
-  command buffer, after what `write_buffer` and `write_texture` wrote before them. The browser
-  asks for a GPU device with the first calls, which wait for it; where there is no WebGPU,
-  `WebGpu::on_unavailable` tells it and the canvas is still free for `WebGl`. A depth texture as
-  big as the canvas (`DepthTarget::Canvas`) is made again when the canvas changes its size, which
-  `WebGpu::size` and `WebGpu::on_resize` tell. A device lost is asked for again, and
-  `WebGpu::on_restore` makes the objects again. A shader that doesn't compile, or anything WebGPU
-  finds wrong, is told in the console. The demo draws the cube of its WebGL tab with it.
-* `webgpu`: textures of images from URLs (`WebGpu::create_texture_from_url`, told by
-  `WebGpu::on_image_load`), the bind groups with them taking the image when it comes; textures of
-  more levels (`TextureDescriptor::mip_level_count`, `Size::mip_levels`) whose smaller images
-  `WebGpu::generate_mipmaps` makes, as WebGPU has no way of its own; bind group and pipeline
-  layouts of their own (`WebGpu::create_bind_group_layout`, `WebGpu::create_pipeline_layout`), so
-  a bind group serves many pipelines, and `RenderPipeline::get_bind_group_layout` for those
-  WebGPU finds; a multisampled canvas with smooth edges (`ColorAttachment::canvas_multisampled`,
-  `MultisampleState`), its depth texture of as many samples; reads of buffers and of pixels
-  (`WebGpu::read_buffer`, `WebGpu::read_pixels`), f. ex. of what a compute pass computed; and
-  `WebGpuOptions::bitmap_scale` with `WebGpu::set_bitmap_scale`, as WebGL's. The demo's WebGPU
-  tab draws its cube smooth, a picture
-  from a file, and numbers doubled by a compute pass, all read back by its e2e test.
+  `localStorage`.
+* vertigo-testing: `Ctx::preserve_drawing_buffers`: WebGL contexts keep what was drawn, for a test
+  to read it back.
 
 ### Changed
 
-* An app's wasm no longer has the code of sound, websockets and `js!` in it when it uses none
-  of them: 6 KB less for one using none (2 KB with brotli). What they send to the browser, and
-  a websocket's message from it, travel in the commands as the JSON they are made into, or read
-  from, where the feature is - not as types the one list of commands knows, whose code every
-  app got.
-* `vertigo build` keeps the paths of the machine it runs on out of a release's wasm. rustc
-  writes the path of a source file wherever code may panic or log, and for a crate from the
-  registry and the standard library's generic code that is a path under the home directory of
-  whoever builds, f. ex. `/home/jane/.cargo/registry/src/…/chrono-0.4.42/src/format/parse.rs`,
-  sent to every visitor. They are mapped away with `--remap-path-prefix` (`~`, `cargo/registry`,
-  `/rustc/<commit>`), on top of the flags the project gives rustc itself wherever it gives
-  them. A debug build, as `vertigo watch` makes, keeps the paths for a debugger. The first
-  release build after is a full one, as rustc's flags changed.
-* `wasm_run.js` is a bootstrap of 0.6 KB with brotli (1.4 KB without) instead of 12.8 KB: all of
-  vertigo a page downloads and runs before it has loaded. What wasm talks to the browser through
-  is the runtime, a chunk of its own (12.6 KB with brotli) asked for together with the wasm once
-  the page has loaded, neither waiting for the other. So the browser's code, which grows with
-  what vertigo can do, is no longer downloaded while the page loads, next to what it shows first.
-  With `vertigo serve --wasm-preload` the runtime comes while the page loads, as the wasm does.
-  `vertigo build` puts it next to `wasm_run.js`, named by its content, so a build copied without
-  its directories (`COPY build/*` in a Dockerfile) still starts. A vertigo-cli from before
-  doesn't copy it, so its apps don't start: update it together with vertigo.
-* vertigo-cli, vertigo-testing, the fullstack template and the demo server build actix-web
-  without its `http2` feature, so the server speaks HTTP/1.1 only. Since actix-web 4.19 a server
-  with `http2` answers HTTP/2 cleartext (h2c) on `bind`, and actix's HTTP/2 runs on h2 0.3, which
-  has no fix for RUSTSEC-2026-0258. An app serving HTTP/2 itself, not behind a proxy, adds
-  `http2` to the features of its own actix-web.
-* `draw` on a canvas works nothing out during SSR: the server doesn't compute the drawing nor
-  turn it into bytes for a page that has no pictures in its canvases, so an app needs no
-  `is_server()` check around it.
-* `KeyDownEvent` is `KeyboardEvent`, the event of a key let go too, with a new field `repeat`.
-  `KeyDownEvent` stays as its other name, so code naming it compiles, but a struct literal of it,
-  f. ex. in a test, needs `repeat` or `..Default::default()`, which it now has.
-* The browser code drawing on canvases is a chunk of its own, loaded the first time a page needs
-  it: `wasm_run.js` is 2.5 KB smaller with brotli (14.2 KB to 11.7 KB) for every app, and an app
-  with canvases downloads the chunk (3.3 KB) when the first drawing comes, or meanwhile with its
-  wasm when the server sent the page with a canvas. `vertigo build` puts it next to
-  `wasm_run.js`, named by its content. A vertigo-cli from before doesn't copy it, so its apps draw
-  nothing on canvases.
-* A frame of `Driver::on_animation_frame` comes into wasm as a call of its own, with its time as a
-  number, and each batch of changes to the page goes to the browser as the bytes it is encoded to,
-  through an import of its own (`dom_bulk_update`) - not as commands encoded and decoded both ways.
-  A frame drawing little costs about 9 µs less. vertigo-cli of this version is needed to serve
-  apps of it: its SSR gives the wasm the new import.
+* `wasm_run.js` is a bootstrap of 0.6 KB with brotli. The runtime comes with the wasm once the
+  page has loaded, and the code of canvases, WebGL, WebGPU, sound and pictures when first used.
+* vertigo-cli, vertigo-testing and the fullstack template build actix-web without `http2`, so the
+  server speaks HTTP/1.1 only (h2 0.3, RUSTSEC-2026-0258).
+
+### Performance
+
+* An app's wasm has no code of sound, websockets and `js!` when it uses none of them: 5.4 KB less
+  (1.4 KB with brotli).
+* A frame of `Driver::on_animation_frame` drawing little takes about 40% less script time (80 µs
+  on a desktop).
+* `draw` on a canvas computes nothing during SSR.
 
 ### Fixed
 
-* rust-analyzer showed an error on every `js!`: it passes the expression on in parentheses, which
-  the macro didn't take.
-* rust-analyzer showed `File does not exist` on every `include_static!`, as it doesn't tell a
-  macro which file it is in. The file is checked by cargo only.
-* vertigo-cli answers a file missing from the build with a 404, no longer with the app's page
-  (200 for a route the app has): a page from before a deploy, kept by a browser or a cache, asks
-  for a script of the previous build, and a cache on the way (nginx, a CDN) kept the page under
-  the script's name.
-* vertigo-testing: a test failed with `timed out waiting for the app to start` when the browser
-  took over 10 s to download and compile the wasm, as for a debug build of a big app with several
-  tests running at once. `Ctx::wait_booted`, and so `Ctx::open` and `Ctx::reload`, waits up to the
-  new `BOOT_WAIT` (30 s) for the app; an element is still waited for up to `WAIT` (10 s).
+* rust-analyzer showed an error on every `js!`.
+* rust-analyzer showed `File does not exist` on every `include_static!`.
+* vertigo-cli: A file missing from the build got the app's page instead of a 404, which a cache on
+  the way could keep under the file's name.
+* vertigo-cli: `vertigo build` left the paths of the machine it ran on, f. ex. its home directory,
+  in a release's wasm. They are mapped out with `--remap-path-prefix`.
+* vertigo-testing: A test failed with `timed out waiting for the app to start` when the wasm took
+  over 10 s to load. `Ctx::open`, `reload` and `wait_booted` wait up to the new `BOOT_WAIT` (30 s).
+
+### Internals
+
+* The tools bundling `wasm_run.js` (rollup's plugins, typescript, tslib, terser) are pinned in
+  `package.json`, so every machine builds the same bytes.
+* Benchmarks of animation frames and cold page loads (`just frame-bench`, `just load-bench`),
+  compared between commits like the other suites.
+
+[notes-0150]: https://github.com/vertigo-web/vertigo/blob/master/docs/releases/0.15.0.md
 
 ## 0.14.5 - 2026-11-21
 

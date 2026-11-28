@@ -21,10 +21,10 @@ pub async fn main() -> std::io::Result<()> {
 
     HttpServer::new(move || {
         App::new()
-            // The wasm binary and `wasm_run.js` are the bulk of a page load and compress well.
-            // `vary_accept_encoding` keeps a cache on the way (nginx, a CDN) from giving every
-            // browser what `Compress` sent one client as it is. Drop both lines if a proxy or
-            // CDN in front already compresses.
+            // The wasm binary and vertigo's JavaScript chunks are the bulk of a page load and
+            // compress well. `vary_accept_encoding` keeps a cache on the way (nginx, a CDN) from
+            // giving every browser what `Compress` sent one client as it is. Drop both lines if
+            // a proxy or CDN in front already compresses.
             .wrap(Compress::default())
             .wrap(from_fn(vary_accept_encoding))
             .configure(|srvc| vertigo_install(srvc, &vertigo_mount_config))
