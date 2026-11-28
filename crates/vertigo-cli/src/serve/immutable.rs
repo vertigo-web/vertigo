@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use actix_web::{
     dev::ServiceRequest,
     dev::ServiceResponse,
@@ -33,18 +31,15 @@ fn is_named_by_content(path: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
-/// Whether the request, in the scope of the build's files, asks for a file in `dest_dir` named
-/// by its content. The file has to be there: a missing one goes to the app's default service,
-/// f. ex. a page, which must not stay in caches under its name.
-pub(crate) fn is_build_file_named_by_content(dest_dir: &Path, req: &ServiceRequest) -> bool {
-    let file = req.match_info().unprocessed().trim_start_matches('/');
-    is_named_by_content(file)
-        && !file.split('/').any(|part| part == "..")
-        && dest_dir.join(file).is_file()
+/// Whether the request, in the scope of the build's files, asks for a file named by its content.
+/// Whether there is one, tells the response: a missing file is a 404, see [`mark_immutable`].
+pub(crate) fn is_build_file_named_by_content(req: &ServiceRequest) -> bool {
+    is_named_by_content(req.match_info().unprocessed())
 }
 
 /// A file of the build named by its content never changes, so a browser keeps it without asking
-/// again (also on reload) and a CDN keeps it too. Only when served - not an error.
+/// again (also on reload) and a CDN keeps it too. Only when served - not an error, f. ex. a 404
+/// for a file missing from the build, which may come with the next build.
 pub(crate) fn mark_immutable<B>(mut res: ServiceResponse<B>, named: bool) -> ServiceResponse<B> {
     let status = res.status();
     if named && (status.is_success() || status == StatusCode::NOT_MODIFIED) {
