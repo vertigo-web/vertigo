@@ -157,6 +157,10 @@
   the macro didn't take.
 * rust-analyzer showed `File does not exist` on every `include_static!`, as it doesn't tell a
   macro which file it is in. The file is checked by cargo only.
+* vertigo-cli answers a file missing from the build with a 404, no longer with the app's page
+  (200 for a route the app has): a page from before a deploy, kept by a browser or a cache, asks
+  for a script of the previous build, and a cache on the way (nginx, a CDN) kept the page under
+  the script's name.
 
 ## 0.14.5 - 2026-11-21
 

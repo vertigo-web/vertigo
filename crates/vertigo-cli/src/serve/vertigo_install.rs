@@ -1,7 +1,5 @@
-use std::path::PathBuf;
-
 use actix_files::Files;
-use actix_web::{dev::Service, web};
+use actix_web::{HttpResponse, dev::Service, web};
 
 use crate::serve::MountConfig;
 
@@ -63,6 +61,10 @@ pub fn vertigo_install(cfg: &mut web::ServiceConfig, mount_config: &MountConfig)
 /// a new name, so a browser and a CDN keep the file without asking again. The rest of the build
 /// (`index.json`) the browser checks with its ETag.
 ///
+/// A file missing from the build is a 404 with no body, not a page: f. ex. a page from before
+/// a deploy, kept by a browser or a cache, asks for a script of the previous build, and a cache on
+/// the way would keep a page with 200 as that script.
+///
 /// ```no_run
 /// use actix_web::{web, App, HttpResponse};
 /// use vertigo_cli::serve::{MountConfigBuilder, ServerState, vertigo_files};
@@ -85,12 +87,13 @@ pub fn vertigo_files(cfg: &mut web::ServiceConfig, mount_config: &MountConfig) {
         false => files,
     };
 
-    let dest_dir = PathBuf::from(mount_config.dest_dir());
+    // Without a handler of its own `Files` would take the app's default service, the pages
+    let missing = web::to(|| async { HttpResponse::NotFound().finish() });
     cfg.service(
         files
-            .service(Files::new("", mount_config.dest_dir()))
-            .wrap_fn(move |req, service| {
-                let named = is_build_file_named_by_content(&dest_dir, &req);
+            .service(Files::new("", mount_config.dest_dir()).default_handler(missing))
+            .wrap_fn(|req, service| {
+                let named = is_build_file_named_by_content(&req);
                 let res = service.call(req);
                 async move { Ok(mark_immutable(res.await?, named)) }
             }),
@@ -213,10 +216,13 @@ mod tests {
         let response = call_service(&app, get(&format!("{root}/index.json"), "br")).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(cache_control(&response), None);
-        // a missing one goes to the page, as before
-        let response = call_service(&app, get(&format!("{root}/gone.Mh5rjJWAfXI.css"), "br")).await;
-        assert_eq!(cache_control(&response), None);
-        assert_eq!(read_body(response).await, "page".as_bytes());
+        // a missing one is a 404, not a page a cache on the way would keep under its name
+        for missing in ["gone.Mh5rjJWAfXI.css", "gone.css", "some/page"] {
+            let response = call_service(&app, get(&format!("{root}/{missing}"), "br")).await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{missing}");
+            assert_eq!(cache_control(&response), None, "{missing}");
+            assert!(read_body(response).await.is_empty(), "{missing}");
+        }
 
         std::fs::remove_dir_all(&dest_dir)
     }
