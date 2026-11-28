@@ -1,5 +1,5 @@
 //! Turning benchmark samples into a table, a JSON file, and a comparison against an earlier
-//! run - for all four suites at once.
+//! run - for all the suites at once.
 //!
 //! `tests/ssr-bench/` and `tests/hydration-bench/` each used to carry a near-identical copy of
 //! this. The duplication was deliberate while the hydration suite had to cherry-pick onto a
@@ -10,7 +10,7 @@
 //! ## The model
 //!
 //! A run is a list of [`Row`]s. A row has a key, some [`Stats`] per named [`Metric`], and some
-//! integer counters. That is the whole vocabulary, and it is enough for all four suites:
+//! integer counters. That is the whole vocabulary, and it is enough for all the suites:
 //!
 //! | suite | key | metrics | counters |
 //! |---|---|---|---|
@@ -18,6 +18,8 @@
 //! | hydration | subject/route | boot, render, hydrate, total, ms | coverage, DOM mutations |
 //! | reactive | workload | batch ms, per-op us | iterations, compute runs, checksum |
 //! | dom | workload | batch ms, per-op us | the above, plus DOM commands by variant |
+//! | frame | page | script, task and layout us a frame | - |
+//! | load | page and server | paints, `DOMContentLoaded`, `load`, app running, ms | requests |
 //!
 //! ## What is compared, and what is only printed
 //!

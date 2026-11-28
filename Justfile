@@ -16,11 +16,11 @@ unit-tests:
 reactive-compare:
     cargo test --release -p vertigo --lib reactive_old::compare -- --nocapture --test-threads=1
 
-# All four benchmark suites (NOTE: three of them need a WebDriver on localhost:9515)
-bench: ssr-bench hydration-bench reactive-bench dom-bench
+# All the benchmark suites (NOTE: all but the SSR one need a WebDriver on localhost:9515)
+bench: ssr-bench hydration-bench reactive-bench dom-bench frame-bench load-bench
 
-# All four suites, each against its own target/bench/<suite>/latest.json
-bench-compare: ssr-bench-compare hydration-bench-compare reactive-bench-compare dom-bench-compare
+# All the suites, each against its own target/bench/<suite>/latest.json
+bench-compare: ssr-bench-compare hydration-bench-compare reactive-bench-compare dom-bench-compare frame-bench-compare load-bench-compare
 
 # Reactive graph benchmark in a browser (NOTE: WebDriver on localhost:9515 needs to be running)
 reactive-bench:
@@ -38,6 +38,22 @@ dom-bench:
 dom-bench-compare baseline="target/bench/dom/latest.json":
     VERTIGO_DOM_BENCH_BASELINE={{ quote(baseline) }} cargo test --package fantoccini-tests --test dom_bench -- --ignored --nocapture
 
+# What an animation frame costs a page, in a browser (NOTE: WebDriver on localhost:9515 needs to be running)
+frame-bench:
+    cargo test --package fantoccini-tests --test frame_bench -- --ignored --nocapture
+
+# Frame benchmark against an earlier run (defaults to the last)
+frame-bench-compare baseline="target/bench/frame/latest.json":
+    VERTIGO_FRAME_BENCH_BASELINE={{ quote(baseline) }} cargo test --package fantoccini-tests --test frame_bench -- --ignored --nocapture
+
+# Cold page loads on a throttled network and CPU, in a browser (NOTE: WebDriver on localhost:9515 needs to be running)
+load-bench:
+    cargo test --package fantoccini-tests --test load_bench -- --ignored --nocapture
+
+# Page-load benchmark against an earlier run (defaults to the last)
+load-bench-compare baseline="target/bench/load/latest.json":
+    VERTIGO_LOAD_BENCH_BASELINE={{ quote(baseline) }} cargo test --package fantoccini-tests --test load_bench -- --ignored --nocapture
+
 # Hydration benchmark in a browser (NOTE: WebDriver on localhost:9515 needs to be running)
 hydration-bench:
     cargo test --release --package fantoccini-tests --test hydration_bench -- --ignored --nocapture
@@ -50,8 +66,8 @@ hydration-bench-compare baseline="target/bench/hydration/latest.json":
 ssr-bench:
     # RUST_LOG=warn: the host logs nothing above warn on a healthy run, so anything this
     # surfaces is a problem worth seeing next to the numbers.
-    # --release is load-bearing and unique to this suite: the other three measure wasm
-    # inside a browser, this one measures the host.
+    # --release is load-bearing and unique to this suite: the others measure wasm inside a
+    # browser, this one measures the host.
     RUST_LOG=warn cargo test --release --package fantoccini-tests --test ssr_bench -- --ignored --nocapture
 
 # SSR benchmark against an earlier run (defaults to the last)
