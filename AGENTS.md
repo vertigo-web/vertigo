@@ -50,8 +50,8 @@ vertigo? Read [crates/vertigo/docs/agents.md](crates/vertigo/docs/agents.md) ins
   Commit them all: a chunk's name changes with its content.
 - `just js-test`, `just js-lint`
 - `just demo-watch` - the demo on <http://localhost:4444>, rebuilt on change. It never exits.
-- `just bench`, `just bench-compare` - benchmark suites. Three of them need a WebDriver on
-  `localhost:9515`.
+- `just bench`, `just bench-compare` - benchmark suites. All but the SSR one need a WebDriver on
+  `localhost:9515`. `docs/benchmarks.md` says what each measures and how to compare two commits.
 
 ## Rules
 

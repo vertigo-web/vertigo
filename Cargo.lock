@@ -4216,6 +4216,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vertigo-test-page-bench"
+version = "0.1.0"
+dependencies = [
+ "vertigo",
+]
+
+[[package]]
 name = "vertigo-test-reactive-bench"
 version = "0.1.0"
 dependencies = [

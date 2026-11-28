@@ -6,6 +6,8 @@
 /build-hydration-demo
 /build-ssr-bench
 /build-ssr-demo
+/build-frame-bench
+/build-load-bench
 /build-demo
 /demo_build
 /examples/build

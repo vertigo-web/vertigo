@@ -11,7 +11,7 @@ path = "lib.rs"
 
 [dev-dependencies]
 fantoccini = "0.22"
-# The table, the JSON file and the baseline comparison, shared by all four benchmark suites so
+# The table, the JSON file and the baseline comparison, shared by all the benchmark suites so
 # that a run of one is readable and comparable the same way as a run of any other.
 vertigo-bench-report = { path = "bench-report" }
 # `ssr-timings` is what exposes `ServerState::request_timed`, which the SSR benchmark reads
@@ -48,6 +48,14 @@ path = "ssr-bench/tests.rs"
 [[test]]
 name = "hydration_bench"
 path = "hydration-bench/tests.rs"
+
+[[test]]
+name = "frame_bench"
+path = "page-bench/frame.rs"
+
+[[test]]
+name = "load_bench"
+path = "page-bench/load.rs"
 
 [[test]]
 name = "demo"

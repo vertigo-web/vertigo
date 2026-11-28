@@ -18,6 +18,7 @@ members = [
     "tests/bench-support",
     "tests/dom-bench",
     "tests/hydration-bench",
+    "tests/page-bench",
     "tests/reactive-bench",
     "tests/ssr-bench",
 ]

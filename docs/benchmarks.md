@@ -1,6 +1,6 @@
 # Benchmarks
 
-Four suites, all `#[ignore]`d so an ordinary `cargo test` never runs them.
+Six suites, all `#[ignore]`d so an ordinary `cargo test` never runs them.
 
 | recipe | what it measures | needs a browser |
 |---|---|---|
@@ -8,22 +8,25 @@ Four suites, all `#[ignore]`d so an ordinary `cargo test` never runs them.
 | `just hydration-bench` | hydration of server markup | yes |
 | `just reactive-bench` | the reactive graph alone | yes |
 | `just dom-bench` | the whole framework: graph, DOM commands, rendering | yes |
+| `just frame-bench` | what an animation frame costs a page | yes |
+| `just load-bench` | cold page loads on a throttled network and CPU | yes |
 
-`just bench` runs all four in that order; `just bench-compare` runs all four against the last
+`just bench` runs all six in that order; `just bench-compare` runs all six against the last
 run of each. The browser suites need a WebDriver on `localhost:9515` (`chromedriver
 --port=9515`).
 
 Every suite prints a table, writes a JSON run under `target/bench/<suite>/`, and can print a
 delta table against an earlier run. Timings are printed and never asserted - they swing
 severalfold between machines. What is asserted is the deterministic part: command counts for
-SSR and for the DOM suite, the graph's cutoff and fan-out invariants for the reactive one, and
-hydration coverage plus DOM mutation counts for hydration.
+SSR and for the DOM suite, the graph's cutoff and fan-out invariants for the reactive one,
+hydration coverage plus DOM mutation counts for hydration, and the order of a page load's
+milestones for the load suite.
 
 The two browser suites that run workloads rather than page loads take `VERTIGO_BENCH_SCALE`,
 which multiplies every workload's iteration count - lower it to iterate quickly, raise it on a
 machine fast enough to make the batches too short to time.
 
-## One shape for all four
+## One shape for all of them
 
 `tests/bench-report/` holds the table, the file and the comparison. A suite supplies a `Suite`
 descriptor - its name, its metric columns and their units, its counters, and how much movement
@@ -75,7 +78,7 @@ Every suite records the size of everything it built, above the timings:
   **`runtime`** the chunk it asks for together with the wasm. A baseline from before the two
   were split has it all under `js` and no `runtime`.
 - Both are the same files for every suite: they come from the vertigo crate rather than from the
-  subject app. Four suites reporting an identical number is a free cross-check.
+  subject app. The suites reporting an identical number is a free cross-check.
 
 The comparison prints this **exactly, with no noise band**, because a file is the size it is:
 
@@ -104,9 +107,15 @@ just ssr-bench-compare target/bench/ssr/<base>-<ts>.json
 ```
 
 Without a path, `just ssr-bench-compare` compares against `target/bench/ssr/latest.json`, and
-each of the other three suites has the same pair. Every suite also takes a `..._BENCH_LABEL`
+each of the other suites has the same pair. Every suite also takes a `..._BENCH_LABEL`
 variable, which names the run in the file and in the table; it defaults to the commit, except
 for hydration, where it defaults to the branch.
+
+Run the two back to back on a quiet machine, and not straight after a build: what a compile
+left running in the background, an editor's own checks among it, slows a whole run down evenly,
+and the `median/min` check only sees what varies within a run. A run of the SSR suite taken
+that way has come out two and a half times slower than one of the same commit on a quiet
+machine.
 
 Two things about `latest.json` are worth knowing, because both are deliberate:
 
@@ -211,3 +220,50 @@ Both report per workload:
 `dom-bench` adds `cmds` (DOM commands per operation), `leaked` (tracked DOM nodes left behind
 after teardown, which must be zero) and a per-variant breakdown, stored in the JSON under
 `cmd.<variant>` and printed in its own block rather than as thirteen mostly-empty columns.
+
+## Animation frames and page loads
+
+`tests/page-bench/` measures what the other suites can't: what vertigo costs a page outside a
+workload loop - a frame of `Driver::on_animation_frame`, and a cold load. Both suites drive one
+small subject app and read Chrome through the DevTools protocol, which chromedriver passes on
+(`goog/cdp/execute`), from a headless Chrome on the WebDriver at `localhost:9515`.
+
+**`frame-bench`** reads Chrome's counters of the page (`Performance.getMetrics`, in the main
+thread's CPU time) over ten windows of a second, and divides them by the frames a
+`requestAnimationFrame` loop of its own counted meanwhile:
+
+- `text` - each frame changes one text node, a frame drawing little;
+- `idle` - each frame changes nothing, what entering a frame costs.
+
+`script_us` is the headline. The page lays out the same whatever vertigo does, so `layout_us`
+moves with the machine alone - by up to 15% between two runs of one build, with the CPU's clock:
+read the other columns against it. The probe's loop is in `script_us` of both rows alike, a few
+microseconds.
+
+**`load-bench`** loads the page cold, with the cache off, on Lighthouse's mobile throttling -
+round trips of 150 ms, 1.6 Mbit/s down, 750 kbit/s up and a CPU four times slower - seven times a
+row, with the build's brotli files served as in production. It records the first and the
+largest paint, `DOMContentLoaded`, `load`, and `ran`, the headline: the app's first frame on
+the page.
+
+- `slow-4g` - the bare page;
+- `slow-4g image` - a 100 KB picture over the text, the largest paint, which holds `load` up as
+  a page's first images do: what vertigo downloads while the page loads takes bandwidth from it;
+- `slow-4g image preload` - the same page with `--wasm-preload`, which starts the app sooner and
+  delays the picture and `load`, as the wasm and the runtime take bandwidth from the picture.
+
+`requests` counts the scripts and the wasm a load fetched, the same on every load of a build, so
+it moves when the bundle's shape does. Two runs of one commit differ by up to 4%, against 1-2%
+within a run.
+
+The suites use only what vertigo and vertigo-cli had in 0.14, so they can be copied into the
+tree of an older commit to compare with it: `tests/page-bench/`, its two `[[test]]` entries in
+`tests/Cargo.toml`, and `tests/page-bench` among the workspace members.
+
+```bash
+git worktree add --detach ../vertigo-base v0.14.5
+cp -r tests/page-bench ../vertigo-base/tests/   # and the two [[test]] entries and the member
+(cd ../vertigo-base && VERTIGO_LOAD_BENCH_LABEL=0.14.5 \
+    cargo test --package fantoccini-tests --test load_bench -- --ignored --nocapture)
+just load-bench-compare ../vertigo-base/target/bench/load/0.14.5-<ts>.json
+```
