@@ -1,6 +1,15 @@
 <!-- markdownlint-configure-file { "no-duplicate-heading": { "siblings_only": true } } -->
 
 <!-- markdownlint-disable-next-line first-line-h1 -->
+## Unreleased
+
+### Fixed
+
+* vertigo-testing: with `E2E_HEADLESS=0` on a screen scaled up the window didn't fit it, so the
+  page was smaller than headless and cut off: screenshots of an element in part out of view
+  were clipped, and the pointer aimed at its middle went elsewhere. Chrome now gets
+  `--force-device-scale-factor=1`, a pixel of the page a pixel of the screen, as headless.
+
 ## 0.15.0 - 2026-11-28
 
 Apps draw with WebGL 2 and WebGPU and play sound from Rust, and get what a game needs of the

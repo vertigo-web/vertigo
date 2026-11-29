@@ -115,6 +115,8 @@ fn parse_flag(value: &str) -> bool {
 /// How the Chrome sessions are set up, apart from what every app gets.
 #[derive(Debug, Clone)]
 pub struct ChromeConfig {
+    /// The size of the window, in pixels of the page, which are pixels of the screen: the page
+    /// has the same size and `devicePixelRatio` 1 headless and in a window on a screen scaled up.
     pub window_size: (u32, u32),
     /// The language of the browser: `--lang`, and `--accept-lang`, which decides
     /// `Accept-Language` and `navigator.languages`. Chrome on Linux takes the language from the
@@ -141,7 +143,12 @@ impl ChromeConfig {
             format!("--lang={}", self.lang),
             format!("--accept-lang={accept_lang}"),
         ];
+        // A pixel of the page a pixel of the screen, as headless. With E2E_HEADLESS=0 on a screen
+        // scaled up, the window wouldn't fit it: the page would be smaller than headless and cut
+        // off, and so the screenshots of what's out of view and the pointer aimed at the middle of
+        // an element in part out of it. `args` can set another scale.
         let defaults = [
+            "--force-device-scale-factor=1",
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-search-engine-choice-screen",
@@ -296,6 +303,28 @@ mod tests {
         for expected in ["--lang=pl-PL", "--accept-lang=pl-PL,pl", "--mute-audio"] {
             assert!(arguments.iter().any(|arg| arg == expected), "{arguments:?}");
         }
+    }
+
+    #[test]
+    fn a_pixel_of_the_page_is_a_pixel_of_the_screen() {
+        let config = ChromeConfig {
+            args: &["--force-device-scale-factor=2"],
+            ..Default::default()
+        };
+        let arguments = config.arguments();
+        let scales: Vec<&str> = arguments
+            .iter()
+            .filter(|arg| arg.starts_with("--force-device-scale-factor="))
+            .map(String::as_str)
+            .collect();
+        // Chrome takes the last of a switch given twice
+        assert_eq!(
+            scales,
+            [
+                "--force-device-scale-factor=1",
+                "--force-device-scale-factor=2"
+            ]
+        );
     }
 
     #[test]
