@@ -23,6 +23,11 @@
 
 ### Fixed
 
+* WebGL and WebGPU take an image of the page's own origin without CORS, as a canvas does, so the
+  browser gives a texture the image it has for canvases or loaded with `Driver::preload_image`.
+  Before, a texture fetched it once more: on a slow link it waited behind the other images, and
+  with the cache off it downloaded it all again. An address of the page's own that redirects to
+  another origin is fetched once more, with CORS, as before.
 * A request the server-side rendering got no response to - f. ex. a timeout of a busy server -
   stays out of the page's fetch cache, so the browser fetches it itself after hydration. Before,
   the browser took the error from the page and showed it till the page was reloaded.

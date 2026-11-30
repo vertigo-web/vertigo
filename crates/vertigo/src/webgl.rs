@@ -731,7 +731,10 @@ impl WebGl {
     /// has it, to draw again. A later image for the texture takes the place of one still loading.
     ///
     /// The image's first row is the texture's first, as with [`Self::texture_image`]. An image
-    /// from another origin needs CORS headers allowing it, as WebGL reads its pixels.
+    /// from another origin needs CORS headers allowing it, as WebGL reads its pixels. One of the
+    /// page's own is the image the browser has for canvases or loaded with
+    /// [`Driver::preload_image`](crate::Driver::preload_image), not fetched again - unless its
+    /// address redirects to another origin: then it is fetched once more, with CORS.
     ///
     /// ```rust
     /// use vertigo::dom_element;

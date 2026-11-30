@@ -53,6 +53,13 @@ const recording = (log: Array<string>): Gl => {
         getExtension: (name) => name === 'WEBGL_lose_context'
             ? { loseContext: () => log.push('loseContext()') }
             : null,
+        // As the browser refuses an image of another origin loaded without CORS
+        texImage2D: (...args) => {
+            const refused = (args[args.length - 1] as { refused?: Error | null } | null)?.refused;
+            if (refused) {
+                throw refused;
+            }
+        },
     };
 
     return new Proxy({}, {
@@ -364,17 +371,22 @@ console.log("\n--- Test webgl: contexts and their size ---");
         public src = '';
         public naturalWidth = 64;
         public naturalHeight = 32;
+        // What WebGL throws putting it into a texture
+        public refused: Error | null = null;
         public onload: () => void = () => {};
         public onerror: () => void = () => {};
         constructor() { images.push(this); }
     }
     global['Image'] = FakeImage;
+    // A page at https://app.test/game
+    global['document'] = { baseURI: 'https://app.test/game' };
+    global['origin'] = 'https://app.test';
     const texture = (id: number) => [22, ...u32(id)];
     const image = (id: number, url: string, mipmap: boolean) => [46, ...u32(id), mipmap ? 1 : 0, ...source(url)];
 
-    run(canvas, calls(texture(10), image(10, '/a.png', true), texture(11), image(11, '/b.png', false)));
-    same(images.map((image) => `${image.src} ${image.crossOrigin}`), ['/a.png anonymous', '/b.png anonymous'],
-        'an image is loaded for its texture, from any origin allowing it');
+    run(canvas, calls(texture(10), image(10, '/a.png', true), texture(11), image(11, 'https://cdn.test/b.png', false)));
+    same(images.map((image) => `${image.src} ${image.crossOrigin}`), ['/a.png ', 'https://cdn.test/b.png anonymous'],
+        'an image is loaded for its texture: of the page\'s origin as any image, from another allowing it');
     canvas.log.length = 0;
     images[0]?.onload();
     same(canvas.log, [
@@ -439,4 +451,50 @@ console.log("\n--- Test webgl: contexts and their size ---");
     same(told.slice(8), [], 'and an image coming for it after goes nowhere');
     run(canvas, calls(context(0, 9), [31, ...u32(0x4000)]));
     assert(canvas.asked.length === 2, 'and gets its context again when back');
+
+    // An image at the page's own address, of another origin after a redirect: loaded without
+    // CORS, WebGL refuses it.
+    const shownImages = (from: number) => images.slice(from).map((image) => `${image.src} ${image.crossOrigin}`);
+    const refusal = () => new DOMException('The image element contains cross-origin data', 'SecurityError');
+    const muted = (action: () => void): Array<unknown> => {
+        const errors: Array<unknown> = [];
+        const error = console.error;
+        console.error = (...args: Array<unknown>) => { errors.push(args); };
+        try {
+            action();
+        } finally {
+            console.error = error;
+        }
+        return errors;
+    };
+    run(canvas, calls(texture(13), premultiply(true), image(13, '/moved.png', true), premultiply(false)));
+    const moved = images.length - 1;
+    images[moved]!.refused = refusal();
+    canvas.log.length = 0;
+    const before = told.length;
+    images[moved]?.onload();
+    same(canvas.log.map((call) => call.replace(/texture\d+/, 'texture')), [
+        'getParameter(32873)',
+        'bindTexture(3553,texture)',
+        'pixelStorei(37441,1)',
+        'texImage2D(3553,0,32856,6408,5121,[object Object])',
+        'pixelStorei(37441,0)',
+        'bindTexture(3553,bound)',
+    ], 'an image refused leaves the pixel storage modes and the texture bound as they were');
+    same(shownImages(moved + 1), ['/moved.png anonymous'], 'and is loaded again, with CORS');
+    same(told.slice(before), [], 'wasm told nothing meanwhile');
+    images[moved + 1]?.onload();
+    same(told.slice(before), ['9: 2,13,64,32'], 'and told when it goes in');
+
+    // Refused with CORS, or failing otherwise
+    run(canvas, calls(image(13, 'https://cdn.test/x.png', false), texture(14), image(14, '/y.png', false)));
+    images[moved + 2]!.refused = refusal();
+    images[moved + 3]!.refused = new Error('out of memory');
+    const logged = muted(() => {
+        images[moved + 2]?.onload();
+        images[moved + 3]?.onload();
+    });
+    same(told.slice(before + 1), ['9: 3,13', '9: 3,14'], 'an image that does not go in otherwise is told of as not loaded');
+    assert(logged.length === 2, 'and the console');
+    assert(images.length === moved + 4, 'none loaded again');
 }

@@ -636,6 +636,9 @@ impl WebGpu {
     /// then as big as the image, with smaller images of it if [`ImageOptions::mipmaps`]. Bind
     /// groups with it take the image then. [`Self::on_image_load`] tells when it came, or didn't.
     /// An image from another origin needs CORS headers allowing it, as WebGPU reads its pixels.
+    /// One of the page's own is the image the browser has for canvases or loaded with
+    /// [`Driver::preload_image`](crate::Driver::preload_image), not fetched again - unless its
+    /// address redirects to another origin: then it is fetched once more, with CORS.
     ///
     /// Of [`TextureFormat::Rgba8Unorm`], for [`TextureUsages::TEXTURE_BINDING`] and
     /// [`TextureUsages::COPY_SRC`]: drawn with, and read back.

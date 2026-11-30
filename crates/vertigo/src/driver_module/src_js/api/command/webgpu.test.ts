@@ -96,7 +96,16 @@ const recording = (log: Array<string>): Device & { destroy: () => void } => {
             finish: () => named('commands'),
         }),
         destroy: () => {},
-    }, { queue: recorder(log, 'queue.', {}) }) as unknown as Device & { destroy: () => void };
+    }, {
+        queue: recorder(log, 'queue.', {
+            // As the browser refuses an image of another origin loaded without CORS
+            copyExternalImageToTexture: (from: { source: { refused?: Error | null } }) => {
+                if (from.source.refused) {
+                    throw from.source.refused;
+                }
+            },
+        }),
+    }) as unknown as Device & { destroy: () => void };
 };
 
 // The canvas, its texture now, 2 x 1, its depth texture and its multisampled one, and what is
@@ -498,6 +507,66 @@ console.log("\n--- Test webgpu: devices of canvases ---");
         console.warn = warn;
         same(told.slice(4), ['9: 2'], 'nor for a canvas with another context');
         assert(devices[2]!.destroyed(), 'whose device is let go');
+
+        // Images for textures, on a page at https://app.test/game.
+        const images: Array<FakeImage> = [];
+        class FakeImage {
+            public crossOrigin = '';
+            public src = '';
+            public naturalWidth = 64;
+            public naturalHeight = 32;
+            // What WebGPU throws copying it into a texture
+            public refused: Error | null = null;
+            public onload: () => void = () => {};
+            public onerror: () => void = () => {};
+            constructor() { images.push(this); }
+        }
+        global['Image'] = FakeImage;
+        global['document'] = { baseURI: 'https://app.test/game' };
+        global['origin'] = 'https://app.test';
+        const source = (text: string) => [...u32(text.length), ...Array.from(text, (char) => char.charCodeAt(0))];
+        const fromUrl = (id: number, url: string) => [35, ...u32(id), 0, 0, 0, ...source(url)];
+        const shownImages = (from: number) => images.slice(from).map((image) => `${image.src} ${image.crossOrigin}`);
+        const refusal = () => new DOMException('The image element contains cross-origin data', 'SecurityError');
+
+        const textured = new FakeCanvas();
+        run(textured, calls(context(0, 0, 11), fromUrl(1, '/a.png'), fromUrl(2, 'https://cdn.test/b.png'), fromUrl(3, '/c.png')));
+        await settled();
+        give();
+        await settled();
+        same(shownImages(0), ['/a.png ', 'https://cdn.test/b.png anonymous', '/c.png '],
+            'an image is loaded for its texture: of the page\'s origin as any image, from another allowing it');
+
+        // At the page's own address, of another origin after a redirect: loaded without CORS,
+        // WebGPU refuses it.
+        const fourth = devices[3]!;
+        const before = told.length;
+        images[0]!.refused = refusal();
+        fourth.log.length = 0;
+        images[0]?.onload();
+        const counted = (prefix: string) => fourth.log.filter((call) => call.startsWith(prefix)).length;
+        assert(counted('createTexture') === 1 && counted('destroy texture') === 1,
+            'an image refused lets go of the texture made for it');
+        same(shownImages(3), ['/a.png anonymous'], 'and is loaded again, with CORS');
+        same(told.slice(before), [], 'wasm told nothing meanwhile');
+        images[3]?.onload();
+        same(told.slice(before), ['11: 3,1,64,32'], 'and told when it goes in');
+
+        // Refused with CORS, or failing otherwise
+        images[1]!.refused = refusal();
+        images[2]!.refused = new Error('out of memory');
+        const errors: Array<unknown> = [];
+        const error = console.error;
+        console.error = (...args: Array<unknown>) => { errors.push(args); };
+        try {
+            images[1]?.onload();
+            images[2]?.onload();
+        } finally {
+            console.error = error;
+        }
+        same(told.slice(before + 1), ['11: 4,2', '11: 4,3'], 'an image that does not go in otherwise is told of as not loaded');
+        assert(errors.length === 2, 'and the console');
+        assert(images.length === 4, 'none loaded again');
     // A failed assertion rejects, which ends node with an error.
     })();
 }
