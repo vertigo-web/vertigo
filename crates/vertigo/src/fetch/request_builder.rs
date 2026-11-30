@@ -9,18 +9,38 @@ use crate::{
     from_json, transaction,
 };
 
+/// The body of a request, see [`RequestBuilder::body`].
 #[derive(Debug, Clone)]
 pub enum RequestBody {
     Json(JsJson),
 }
 
-impl RequestBody {
+/// The body of a response, as [`RequestBuilder::lazy_cache`] and [`RequestResponse::into`] hand it
+/// over: JSON, or text for anything else, f. ex. a Markdown file from
+/// [`include_static!`](crate::include_static).
+///
+/// ```rust
+/// use vertigo::{RequestBuilder, ResponseBody};
+///
+/// let notes = RequestBuilder::get("/notes.md").lazy_cache(|status, body| match (status, body) {
+///     (200, ResponseBody::Text(text)) => Some(Ok(text)),
+///     _ => None,
+/// });
+/// ```
+#[derive(Debug, Clone)]
+pub enum ResponseBody {
+    /// A body that parses as JSON (an empty one is `null`).
+    Json(JsJson),
+    /// Any other body: one served as `text/plain`, or one that doesn't parse as JSON.
+    Text(String),
+}
+
+impl ResponseBody {
+    /// The value of a JSON body, or why there is none.
     pub fn into<T: JsJsonDeserialize>(self) -> Result<T, String> {
         match self {
-            RequestBody::Json(json) => match from_json::<T>(json) {
-                Ok(data) => Ok(data),
-                Err(err) => Err(err),
-            },
+            ResponseBody::Json(json) => from_json::<T>(json),
+            ResponseBody::Text(_) => Err("Expected JSON response, got text".to_string()),
         }
     }
 }
@@ -188,7 +208,7 @@ impl RequestBuilder {
     #[must_use]
     pub fn lazy_cache<T: PartialEq>(
         self,
-        map_response: impl Fn(u32, RequestBody) -> Option<Result<T, String>> + 'static,
+        map_response: impl Fn(u32, ResponseBody) -> Option<Result<T, String>> + 'static,
     ) -> LazyCache<T> {
         LazyCache::new(self, map_response)
     }
@@ -197,26 +217,24 @@ impl RequestBuilder {
     #[must_use]
     pub fn lazy_list_cache<T: CollectionKey + PartialEq>(
         self,
-        map_response: impl Fn(u32, RequestBody) -> Option<Result<Vec<T::Value>, String>> + 'static,
+        map_response: impl Fn(u32, ResponseBody) -> Option<Result<Vec<T::Value>, String>> + 'static,
     ) -> LazyListCache<T> {
         LazyListCache::new(self, map_response)
     }
 }
 
-/// The status and the JSON of a response, or why there is none.
+/// The status and the body of a response, or why there is none.
 #[inline(never)]
-fn json_body(response: SsrFetchResponse) -> Result<(u32, RequestBody), String> {
+fn response_body(response: SsrFetchResponse) -> Result<(u32, ResponseBody), String> {
     match response {
         SsrFetchResponse::Ok {
             status,
             response: SsrFetchResponseContent::Json(json),
-        } => Ok((status, RequestBody::Json(json))),
+        } => Ok((status, ResponseBody::Json(json))),
         SsrFetchResponse::Ok {
             status,
-            response: SsrFetchResponseContent::Text(_),
-        } => Err(format!(
-            "Expected JSON response, got text (status {status})"
-        )),
+            response: SsrFetchResponseContent::Text(text),
+        } => Ok((status, ResponseBody::Text(text))),
         SsrFetchResponse::Err { message } => Err(message),
     }
 }
@@ -262,11 +280,11 @@ impl RequestResponse {
 
     pub fn into<T>(
         self,
-        convert: impl Fn(u32, RequestBody) -> Option<Result<T, String>>,
+        convert: impl Fn(u32, ResponseBody) -> Option<Result<T, String>>,
     ) -> Result<T, String> {
         // Only `convert` depends on `T`. The messages and the log are the same for every type
         // read, so they're in functions of their own instead of in a copy for each.
-        let result = match json_body(self.response) {
+        let result = match response_body(self.response) {
             Ok((status, body)) => match convert(status, body) {
                 Some(result) => result,
                 None => Err(unhandled_status(status)),
@@ -294,5 +312,51 @@ impl RequestResponse {
         };
 
         Err(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn response(content: SsrFetchResponseContent) -> RequestResponse {
+        let request = RequestBuilder::get("https://test.com/notes.md").to_request(None);
+        RequestResponse::new(
+            request,
+            SsrFetchResponse::Ok {
+                status: 200,
+                response: content,
+            },
+        )
+    }
+
+    fn text(body: ResponseBody) -> Option<Result<String, String>> {
+        match body {
+            ResponseBody::Text(text) => Some(Ok(text)),
+            ResponseBody::Json(_) => None,
+        }
+    }
+
+    #[test]
+    fn a_response_that_isnt_json_is_handed_over_as_text() {
+        let notes = response(SsrFetchResponseContent::Text("# Notes".to_string()));
+        assert_eq!(notes.into(|_, body| text(body)), Ok("# Notes".to_string()));
+    }
+
+    #[test]
+    fn a_json_response_is_handed_over_as_json() {
+        let notes = response(SsrFetchResponseContent::Json(JsJson::String(
+            "notes".to_string(),
+        )));
+        assert_eq!(notes.into_data::<String>(), Ok("notes".to_string()));
+    }
+
+    #[test]
+    fn the_data_of_a_text_response_is_an_error() {
+        let notes = response(SsrFetchResponseContent::Text("# Notes".to_string()));
+        assert_eq!(
+            notes.into_data::<String>(),
+            Err("Expected JSON response, got text".to_string())
+        );
     }
 }

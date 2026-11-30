@@ -13,7 +13,7 @@ use crate::{
     transaction,
 };
 
-use super::request_builder::{RequestBody, RequestBuilder};
+use super::request_builder::{RequestBuilder, ResponseBody};
 
 type MapResponse<T> = Option<Result<T, String>>;
 
@@ -94,7 +94,7 @@ impl<T: PartialEq> Clone for LazyCache<T> {
 impl<T: PartialEq> LazyCache<T> {
     pub fn new(
         request: RequestBuilder,
-        map_response: impl Fn(u32, RequestBody) -> MapResponse<T> + 'static,
+        map_response: impl Fn(u32, ResponseBody) -> MapResponse<T> + 'static,
     ) -> Self {
         // With `typed` below, the only code that depends on `T`. The cache keeps the value
         // as a `Payload`, so everything else it does is one copy for all types.
@@ -209,13 +209,13 @@ struct Cache {
     value: CacheValue,
     queued: Rc<ValueMut<bool>>,
     request: Rc<RequestBuilder>,
-    map_response: Rc<dyn Fn(u32, RequestBody) -> MapResponse<Payload>>,
+    map_response: Rc<dyn Fn(u32, ResponseBody) -> MapResponse<Payload>>,
 }
 
 impl Cache {
     fn new(
         request: RequestBuilder,
-        map_response: Rc<dyn Fn(u32, RequestBody) -> MapResponse<Payload>>,
+        map_response: Rc<dyn Fn(u32, ResponseBody) -> MapResponse<Payload>>,
     ) -> Self {
         let init_value = match cached_response(&request) {
             Some((response, expiry)) => {
@@ -624,6 +624,29 @@ mod tests {
             });
         }
         assert_eq!(calls.get(), 2);
+    }
+
+    #[tokio::test]
+    async fn test_lazy_cache_reads_a_text_response() {
+        api_fetch().set_mock_handler(|_request| SsrFetchResponse::Ok {
+            status: 200,
+            response: SsrFetchResponseContent::Text("# Notes".to_string()),
+        });
+
+        let cache = RequestBuilder::get("https://test.com/notes.md").lazy_cache(|status, body| {
+            match (status, body) {
+                (200, ResponseBody::Text(text)) => Some(Ok(text)),
+                _ => None,
+            }
+        });
+        cache.refresh().await;
+
+        transaction(|context| {
+            assert_eq!(
+                cache.get(context),
+                Resource::Ready(Rc::new("# Notes".to_string()))
+            );
+        });
     }
 
     #[tokio::test]

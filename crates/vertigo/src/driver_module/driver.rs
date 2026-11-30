@@ -17,7 +17,7 @@ use crate::{
         dom::get_driver_dom,
         utils::futures_spawn::spawn_local,
     },
-    fetch::request_builder::{RequestBody, RequestBuilder},
+    fetch::request_builder::{RequestBuilder, ResponseBody},
     reactive::Graph,
     struct_mut::ValueMut,
 };
@@ -75,7 +75,7 @@ type Executable = dyn Fn(Pin<Box<dyn Future<Output = ()> + 'static>>);
 /// Variants:
 /// - `Ok(status_code, response)` if request succeeded,
 /// - `Err(response)` if request failed (because of network error for example).
-pub type FetchResult = Result<(u32, RequestBody), String>;
+pub type FetchResult = Result<(u32, ResponseBody), String>;
 
 /// Getter for [Driver] singleton.
 ///
