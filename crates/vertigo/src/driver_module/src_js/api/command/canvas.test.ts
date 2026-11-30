@@ -1,6 +1,6 @@
 // Drawings played back on a canvas, against the bytes `crates/vertigo/src/canvas.rs` makes.
 
-import { Canvases, Context2d, play } from "./canvas";
+import { Canvases, Context2d, ImageLoaded, play } from "./canvas";
 
 const assert = (condition: boolean, message: string) => {
     if (condition) {
@@ -804,10 +804,11 @@ console.log("\n--- Test canvas: loading images ---");
         public onerror: (() => void) | null = null;
         public complete = false;
         public naturalWidth = 0;
+        public naturalHeight = 0;
         public src = '';
         get name() { return this.src; }
         constructor() { FakeImage.made.push(this); }
-        load() { this.complete = true; this.naturalWidth = 32; this.onload?.(); }
+        load() { this.complete = true; this.naturalWidth = 32; this.naturalHeight = 16; this.onload?.(); }
         fail() { this.complete = true; this.onerror?.(); }
     }
 
@@ -893,6 +894,32 @@ console.log("\n--- Test canvas: loading images ---");
     draw(later, image('large.webp'));
     assert(drew(later, 'large.webp') && FakeImage.made.length === 3, 'a drawing asking for it once it came has it at once');
 
+    // Told what became of an image loaded beforehand.
+    const answers: Array<string> = [];
+    const told = (name: string) => (answer: ImageLoaded) => { answers.push(`${name} ${JSON.stringify(answer)}`); };
+    canvases.preload('told.webp', told('first'));
+    canvases.preload('told.webp', told('second'));
+    assert(FakeImage.made.length === 4 && answers.length === 0, 'who waits for an image is told nothing while it loads');
+    FakeImage.made[3]?.load();
+    same(answers, ['first {"Loaded":{"width":32,"height":16}}', 'second {"Loaded":{"width":32,"height":16}}'],
+        'and of its size once it comes, each of them once');
+    canvases.preload('missing.webp', told('broken'));
+    canvases.preload('torn.webp', told('torn'));
+    const silenced = console.error;
+    console.error = () => undefined;
+    try {
+        FakeImage.made[4]?.fail();
+    } finally {
+        console.error = silenced;
+    }
+    canvases.preload('told.webp', told('late'));
+    assert(answers.length === 3 && answers[2] === 'torn "Failed"' && FakeImage.made.length === 5,
+        'of an image that fails as failed, and of one there already not in the call');
+    queueMicrotask(() => {
+        same(answers.slice(3).sort(), ['broken "Failed"', 'late {"Loaded":{"width":32,"height":16}}'],
+            'but right after it, failed or of its size');
+    });
+
     // Of the images no drawing uses any more, two are kept here.
     const few = new Canvases(2);
     const drawFew = (canvas: FakeCanvas, url: string) => {
@@ -930,6 +957,12 @@ console.log("\n--- Test canvas: loading images ---");
     assert(made('g1') === 2, 'the images of a canvas gone are let go as the others');
 
     // Let go while it loads, and asked for again before it comes.
+    const toldOf: Array<ImageLoaded> = [];
+    few.preload('w1', (answer) => { toldOf.push(answer); });
+    through('w1', 'w2', 'w3', 'w4', 'w5');
+    FakeImage.made.find((one) => one.src === 'w1')?.load();
+    assert(toldOf.length === 1 && made('w1') === 1, 'an image somebody waits for is not let go while it loads');
+
     const waiting = new FakeCanvas();
     drawFew(waiting, 'l1');
     const letGo = FakeImage.made.find((one) => one.src === 'l1');

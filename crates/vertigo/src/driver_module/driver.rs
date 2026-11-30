@@ -20,6 +20,7 @@ use crate::{
     fetch::request_builder::{RequestBuilder, ResponseBody},
     reactive::Graph,
     struct_mut::ValueMut,
+    webgl::ImageLoad,
 };
 
 use super::api::DomAccess;
@@ -396,6 +397,32 @@ impl Driver {
     /// [`Drawing::draw_image`]: crate::Drawing::draw_image
     pub fn preload_image(&self, url: impl Into<String>) {
         api_browser_command().image_preload(url.into());
+    }
+
+    /// Loads the image at `url` as [`Self::preload_image`] does, and tells what became of it once
+    /// it is in, of its size, or failed to load: f. ex. a page keeps a map under "Loading…" until
+    /// the images its drawings ask for are in, so that it isn't seen drawn without them first.
+    /// An image loaded already is told of at once. Dropping the future doesn't stop the image
+    /// loading. On the server, where nothing loads, it never ends.
+    ///
+    /// ```rust
+    /// use vertigo::{Value, get_driver, webgl::ImageLoad};
+    ///
+    /// // Whether the atlas the map is drawn with is in, loaded or not.
+    /// let ready = Value::new(false);
+    /// get_driver().spawn({
+    ///     let ready = ready.clone();
+    ///     async move {
+    ///         if let ImageLoad::Failed { url } = get_driver().load_image("/assets/atlas.webp").await {
+    ///             vertigo::log::error!("{url} didn't load, the map is drawn without it");
+    ///         }
+    ///         ready.set(true);
+    ///     }
+    /// });
+    /// ```
+    #[must_use]
+    pub fn load_image(&self, url: impl Into<String>) -> FutureBox<ImageLoad> {
+        api_browser_command().image_load(url.into())
     }
 
     /// Lets go of the pointer locked to an element with

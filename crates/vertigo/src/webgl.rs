@@ -143,13 +143,14 @@ impl Size {
     }
 }
 
-/// What became of an image asked for with [`WebGl::texture_image_url`], or with
-/// [`WebGpu::create_texture_from_url`](crate::webgpu::WebGpu::create_texture_from_url).
+/// What became of an image asked for with [`WebGl::texture_image_url`], with
+/// [`WebGpu::create_texture_from_url`](crate::webgpu::WebGpu::create_texture_from_url), or with
+/// [`Driver::load_image`](crate::Driver::load_image).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImageLoad {
-    /// The texture has the image, of `size` pixels.
+    /// The image is in, of `size` pixels: in the texture, for one asked for a texture.
     Loaded { url: String, size: Size },
-    /// The browser couldn't load it, or decode it. The texture is as it was.
+    /// The browser couldn't load it, or decode it. A texture is as it was.
     Failed { url: String },
 }
 

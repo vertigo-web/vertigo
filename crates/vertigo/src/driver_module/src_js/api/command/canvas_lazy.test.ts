@@ -35,7 +35,10 @@ const nameOf = (node: Element | Comment | Text): string =>
 const recording = (log: Array<string>): CanvasesApi => ({
     draw: (node, bytes) => { log.push(`draw ${nameOf(node)} ${bytes.join(',')}`); },
     paintDrawn: () => { log.push('paintDrawn'); },
-    preload: (url) => { log.push(`preload ${url}`); },
+    preload: (url, told) => {
+        log.push(told === undefined ? `preload ${url}` : `preload ${url} told`);
+        told?.({ Loaded: { width: 4, height: 3 } });
+    },
     forget: (node) => { log.push(`forget ${nameOf(node)}`); },
 });
 
@@ -145,6 +148,28 @@ async function testFailedLoad() {
     same(log, ['draw a 1', 'draw b 2', 'paintDrawn'], 'with the drawings that waited for it');
 }
 
+async function testToldOfImages() {
+    console.log("\n--- Test canvas chunk: who waits for an image ---");
+    const { canvases, log, resolve, reject } = chunk();
+    const answers: Array<string> = [];
+    const told = (name: string) => (answer: unknown) => { answers.push(`${name} ${JSON.stringify(answer)}`); };
+
+    canvases.preload('/cat.png', told('cat'));
+    const errors = await logged(async () => {
+        reject();
+        await settled();
+    });
+    assert(errors.length === 1, 'a chunk that fails to load is logged');
+    same(answers, ['cat "Failed"'], 'and who waits for an image is told it failed');
+
+    canvases.preload('/dog.png', told('dog'));
+    resolve();
+    await settled();
+    same(log, ['preload /cat.png', 'preload /dog.png', 'preload /dog.png told', 'paintDrawn'],
+        'the images are loaded once it is in, and only who still waits is told');
+    same(answers, ['cat "Failed"', 'dog {"Loaded":{"width":4,"height":3}}'], 'of what became of them');
+}
+
 function testNotACanvas() {
     console.log("\n--- Test canvas chunk: not a canvas ---");
     const { canvases, loads } = chunk();
@@ -163,6 +188,7 @@ async function main() {
     await testWaitsForTheChunk();
     await testPrefetch();
     await testFailedLoad();
+    await testToldOfImages();
     testNotACanvas();
 }
 

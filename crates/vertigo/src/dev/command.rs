@@ -117,9 +117,12 @@ pub enum CommandForBrowser {
         max: u32,
     },
 
-    /// Load the image at `url` for drawings on canvases, see [`crate::Driver::preload_image`].
+    /// Load the image at `url` for drawings on canvases, see [`crate::Driver::preload_image`],
+    /// and tell `callback` an [`ImagePreloadAnswer`] once it is in or failed, if there is one, see
+    /// [`crate::Driver::load_image`].
     ImagePreload {
         url: String,
+        callback: Option<CallbackId>,
     },
 
     /// Lock the pointer to the element `dom_id`, see
@@ -247,6 +250,15 @@ pub enum ImageAnswer {
     },
     /// What the browser said, f. ex. that it can't read the picture.
     Failed { message: String },
+}
+
+/// What the browser tells of an image loaded with [`CommandForBrowser::ImagePreload`].
+#[derive(AutoJsJson, Clone, Debug, PartialEq)]
+pub enum ImagePreloadAnswer {
+    /// It is in, `width` by `height` pixels.
+    Loaded { width: u32, height: u32 },
+    /// The browser couldn't load it, or decode it.
+    Failed,
 }
 
 /// A call of [`crate::audio`], which `audio.ts` in the browser does, in the order they come.
