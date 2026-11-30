@@ -29,6 +29,7 @@
 // the pixels, see `GpuEvent` in webgpu.rs.
 
 import { CanvasSizes, Size, Tell } from "./canvas_sizes";
+import { crossOriginOf, tainted } from "./image_origin";
 
 const decoder = new TextDecoder("utf-8");
 
@@ -1085,21 +1086,33 @@ export class WebGpus {
     }
 
     // Puts the image at `url` into a new texture for `texture` when it comes, unless the texture
-    // was let go meanwhile, or asked for another image, or the device was lost.
-    private load(context: Context, texture: number, url: string, options: ImageOptions) {
+    // was let go meanwhile, or asked for another image, or the device was lost. `cors` is how the
+    // image is asked for, see `crossOriginOf`.
+    private load(context: Context, texture: number, url: string, options: ImageOptions, cors: string | null = crossOriginOf(url)) {
         const objects = context.objects;
         context.loading.set(texture, url);
         const current = () => context.objects === objects && context.loading.get(texture) === url
             && objects.textures.has(texture);
 
+        // Not in the texture, for `why` if known: wasm is told
+        const failed = (...why: Array<unknown>) => {
+            if (!current()) {
+                return;
+            }
+            context.loading.delete(texture);
+            console.error(`webgpu: the image ${url} didn't load`, ...why);
+            this.told(context, [4, texture]);
+        };
+
         const image = new Image();
-        image.crossOrigin = 'anonymous';
+        if (cors !== null) {
+            image.crossOrigin = cors;
+        }
         image.onload = () => {
             const device = context.device;
             if (!current() || device === null) {
                 return;
             }
-            context.loading.delete(texture);
             const [width, height] = [image.naturalWidth, image.naturalHeight];
             const made = device.createTexture({
                 size: [width, height],
@@ -1107,11 +1120,23 @@ export class WebGpus {
                 usage: TEXTURE_BINDING | COPY_DST | COPY_SRC | RENDER_ATTACHMENT,
                 mipLevelCount: options.mipmaps ? levels(width, height) : 1,
             });
-            device.queue.copyExternalImageToTexture(
-                { source: image, flipY: options.flip },
-                { texture: made, premultipliedAlpha: options.premultiplied },
-                [width, height],
-            );
+            try {
+                device.queue.copyExternalImageToTexture(
+                    { source: image, flipY: options.flip },
+                    { texture: made, premultipliedAlpha: options.premultiplied },
+                    [width, height],
+                );
+            } catch (error) {
+                made.destroy();
+                if (cors === null && tainted(error)) {
+                    // Of the page's own address, of another origin after a redirect
+                    this.load(context, texture, url, options, 'anonymous');
+                } else {
+                    failed(error);
+                }
+                return;
+            }
+            context.loading.delete(texture);
             if (options.mipmaps) {
                 generateMipmaps(device, context.mipmappers, made);
             }
@@ -1120,12 +1145,7 @@ export class WebGpus {
             this.told(context, [3, texture, width, height]);
         };
         image.onerror = () => {
-            if (!current()) {
-                return;
-            }
-            context.loading.delete(texture);
-            console.error(`webgpu: the image ${url} didn't load`);
-            this.told(context, [4, texture]);
+            failed();
         };
         image.src = url;
     }

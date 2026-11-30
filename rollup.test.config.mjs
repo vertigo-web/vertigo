@@ -334,6 +334,23 @@ export default [
         ],
     },
     {
+        input: 'crates/vertigo/src/driver_module/src_js/api/command/image_origin.test.ts',
+        output: [
+            {
+                sourcemap: true,
+                file: 'build/image_origin.test.js',
+                format: 'cjs',
+            }
+        ],
+        plugins: [
+            typescript({
+                sourceMap: true,
+                inlineSources: true,
+            }),
+            sourcemaps(),
+        ],
+    },
+    {
         input: 'crates/vertigo/src/driver_module/src_js/api/command/image_lazy.test.ts',
         output: [
             {

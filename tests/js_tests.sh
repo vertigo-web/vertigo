@@ -67,7 +67,9 @@ RUNTIME_BUDGET=45400
 # one of WebGL and WebGPU together (`gpu.ts`), which share the code sizing canvases. WebGPU's
 # layouts, textures from URLs with the mipmaps it makes, multisampled canvases and reads took it
 # from 18.8 KB to 24.5 KB (7.4 KB with brotli), which only pages drawing with the GPU download.
-CHUNK_BUDGET=25000
+# Taking an image of the page's own origin without CORS, loading it again with CORS when its
+# address redirects to another, and telling wasm of one that doesn't go in, to 25.1 KB.
+CHUNK_BUDGET=25600
 
 RUNTIMES=0
 

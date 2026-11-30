@@ -24,6 +24,7 @@
 // the browser collects the canvas, and it counts no more to the contexts a page may have.
 
 import { CanvasSizes, Size, Tell } from "./canvas_sizes";
+import { crossOriginOf, tainted } from "./image_origin";
 
 const decoder = new TextDecoder("utf-8");
 
@@ -557,22 +558,41 @@ export class WebGls {
 
     // Puts the image at `url` in the texture when it comes, read with the pixel storage modes
     // `unpack`, unless the texture was let go meanwhile, or asked for another image, or the context
-    // was lost.
-    private load(context: Context, texture: number, url: string, mipmap: boolean, unpack: ReadonlyMap<number, number>) {
+    // was lost. `cors` is how the image is asked for, see `crossOriginOf`.
+    private load(
+        context: Context,
+        texture: number,
+        url: string,
+        mipmap: boolean,
+        unpack: ReadonlyMap<number, number>,
+        cors: string | null = crossOriginOf(url),
+    ) {
         const objects = context.objects;
         context.loading.set(texture, url);
         const current = () => !context.forgotten && context.objects === objects
             && context.loading.get(texture) === url;
 
-        const image = new Image();
-        image.crossOrigin = 'anonymous';
-        image.onload = () => {
+        // Not in the texture, for `why` if known: wasm is told
+        const failed = (...why: Array<unknown>) => {
             if (!current()) {
                 return;
             }
             context.loading.delete(texture);
+            console.error(`webgl: the image ${url} didn't load`, ...why);
+            this.told(context.callback, [3, texture]);
+        };
+
+        const image = new Image();
+        if (cors !== null) {
+            image.crossOrigin = cors;
+        }
+        image.onload = () => {
+            if (!current()) {
+                return;
+            }
             const target = objects.textures.get(texture);
             if (!target) {
+                context.loading.delete(texture);
                 return;
             }
             const gl = context.gl;
@@ -585,23 +605,36 @@ export class WebGls {
             for (const name of changed) {
                 gl.pixelStorei(name, unpack.get(name) ?? 0);
             }
-            gl.texImage2D(GL.TEXTURE_2D, 0, GL.RGBA8, GL.RGBA, GL.UNSIGNED_BYTE, image);
-            if (mipmap) {
-                gl.generateMipmap(GL.TEXTURE_2D);
+            let went = false;
+            let refused: unknown;
+            try {
+                gl.texImage2D(GL.TEXTURE_2D, 0, GL.RGBA8, GL.RGBA, GL.UNSIGNED_BYTE, image);
+                if (mipmap) {
+                    gl.generateMipmap(GL.TEXTURE_2D);
+                }
+                went = true;
+            } catch (error) {
+                refused = error;
+            } finally {
+                for (const name of changed) {
+                    gl.pixelStorei(name, now.get(name) ?? 0);
+                }
+                gl.bindTexture(GL.TEXTURE_2D, isTexture(bound) ? bound : null);
             }
-            for (const name of changed) {
-                gl.pixelStorei(name, now.get(name) ?? 0);
+
+            // Wasm told once the context is as it was: it may draw at once
+            if (went) {
+                context.loading.delete(texture);
+                this.told(context.callback, [2, texture, image.naturalWidth, image.naturalHeight]);
+            } else if (cors === null && tainted(refused)) {
+                // Of the page's own address, of another origin after a redirect
+                this.load(context, texture, url, mipmap, unpack, 'anonymous');
+            } else {
+                failed(refused);
             }
-            gl.bindTexture(GL.TEXTURE_2D, isTexture(bound) ? bound : null);
-            this.told(context.callback, [2, texture, image.naturalWidth, image.naturalHeight]);
         };
         image.onerror = () => {
-            if (!current()) {
-                return;
-            }
-            context.loading.delete(texture);
-            console.error(`webgl: the image ${url} didn't load`);
-            this.told(context.callback, [3, texture]);
+            failed();
         };
         image.src = url;
     }
