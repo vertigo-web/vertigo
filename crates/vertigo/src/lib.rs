@@ -124,7 +124,7 @@ pub use exports::start_app;
 pub use fetch::{
     lazy_cache::{self, LazyCache},
     lazy_list_cache::LazyListCache,
-    request_builder::{RequestBody, RequestBuilder, RequestResponse},
+    request_builder::{RequestBody, RequestBuilder, RequestResponse, ResponseBody},
     resource::Resource,
 };
 pub use instant::{Instant, InstantType};

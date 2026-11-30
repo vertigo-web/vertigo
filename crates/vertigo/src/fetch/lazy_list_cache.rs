@@ -3,7 +3,7 @@ use std::{collections::HashSet, rc::Rc};
 use crate::{
     Computed, Context, DomNode, JsJsonDeserialize, RequestResponse, Resource, Value,
     driver_module::api::{api_fetch, api_fetch_cache},
-    fetch::request_builder::{RequestBody, RequestBuilder},
+    fetch::request_builder::{RequestBuilder, ResponseBody},
     get_driver,
     render::collection::CollectionKey,
     struct_mut::{HashMapMut, ValueMut},
@@ -16,7 +16,7 @@ pub type MapResponse<V> = Option<Result<V, String>>;
 /// Builds the [`RequestBuilder`] used to fetch a single item identified by `K`.
 pub type ItemRequestCallback<K> = Rc<dyn Fn(&K) -> RequestBuilder>;
 /// Parses an HTTP status and body into a [`MapResponse`] for a value of type `V`.
-pub type MapResponseCallback<V> = Rc<dyn Fn(u32, RequestBody) -> MapResponse<V>>;
+pub type MapResponseCallback<V> = Rc<dyn Fn(u32, ResponseBody) -> MapResponse<V>>;
 /// A single list element exposed as its own reactive [`Computed`], yielding
 /// `None` when the item is absent or filtered out. See [`LazyListCache::granular`].
 pub type GranularItem<T> = Computed<Option<T>>;
@@ -200,7 +200,7 @@ impl<T: CollectionKey> LazyListCache<T> {
     /// add per-item fetching with [`with_item_fetch`](Self::with_item_fetch).
     pub fn new(
         request: RequestBuilder,
-        map_response: impl Fn(u32, RequestBody) -> MapResponse<Vec<T::Value>> + 'static,
+        map_response: impl Fn(u32, ResponseBody) -> MapResponse<Vec<T::Value>> + 'static,
     ) -> Self {
         let list_map_response: MapResponseCallback<Vec<T::Value>> = Rc::new(map_response);
         let items = HashMapMut::new();
@@ -252,7 +252,7 @@ impl<T: CollectionKey> LazyListCache<T> {
     pub fn with_item_fetch(
         self,
         item_request: impl Fn(&T::Key) -> RequestBuilder + 'static,
-        item_map_response: impl Fn(u32, RequestBody) -> MapResponse<T::Value> + 'static,
+        item_map_response: impl Fn(u32, ResponseBody) -> MapResponse<T::Value> + 'static,
     ) -> Self {
         LazyListCache {
             item_request: Some(Rc::new(item_request)),

@@ -266,6 +266,8 @@ task runner, and they also work during server-side rendering.
 - **Actions** (POST, PUT, DELETE): `RequestBuilder::post(..).body_json(..).call().await` in a
   spawned task, then update state, or `.forget()` the caches that showed the old data.
 - **JSON types**: `#[derive(AutoJsJson)]`, not serde.
+- **Text**, f. ex. a Markdown file from `include_static!`: a body that isn't JSON comes to the
+  callback as [`ResponseBody::Text`](crate::ResponseBody).
 
 ```rust
 use vertigo::{AutoJsJson, LazyCache, RequestBuilder, bind_spawn, dom, store};

@@ -3,6 +3,20 @@
 <!-- markdownlint-disable-next-line first-line-h1 -->
 ## Unreleased
 
+### Added
+
+* `ResponseBody::Text`: a response that isn't JSON - served as `text/plain`, or a body that
+  doesn't parse as JSON, f. ex. a Markdown file from `include_static!` - reaches the callback of
+  `lazy_cache` and `RequestResponse::into` as its text, where it was the error "Expected JSON
+  response, got text".
+
+### Changed
+
+* The callback of `RequestBuilder::lazy_cache`, `lazy_list_cache` and `RequestResponse::into`
+  gets the body of the response as `ResponseBody`, with `Json` and `Text`, and `RequestBody` is
+  the body of a request only. `body.into::<T>()` reads as before; a callback that names the type
+  `RequestBody` names `ResponseBody` now.
+
 ### Fixed
 
 * vertigo-testing: with `E2E_HEADLESS=0` on a screen scaled up the window didn't fit it, so the
