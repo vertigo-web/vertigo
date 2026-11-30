@@ -545,16 +545,30 @@ export const play = (
 // In device pixels, `ratio` of them to a CSS pixel.
 type Size = { width: number, height: number, ratio: number };
 
+// What became of an image loaded for drawings, as wasm reads it (`ImagePreloadAnswer`).
+export type ImageLoaded = { Loaded: { width: number, height: number } } | 'Failed';
+
+// Told what became of an image, see `Images.preload`.
+export type Told = (answer: ImageLoaded) => void;
+
+const loadedOf = (image: HTMLImageElement): ImageLoaded =>
+    // A broken image is complete too, but has no size.
+    image.naturalWidth > 0
+        ? { Loaded: { width: image.naturalWidth, height: image.naturalHeight } }
+        : 'Failed';
+
 // The images drawings ask for, by URL, each loaded once and kept while a drawing uses it. Of
 // those no drawing uses any more, the last `kept` stay too, so that an animation going through a
 // few, or a map scrolled back, has them at once. Older ones are let go, so that a map that has
 // shown thousands of tiles doesn't hold them all, and load again if a drawing asks for them. One
-// loaded beforehand stays until a drawing asks for it. One that fails to load stays left out
-// while it is kept.
+// loaded beforehand stays until a drawing asks for it, and one somebody waits to be told of until
+// it comes. One that fails to load stays left out while it is kept.
 class Images {
     private readonly images: Map<string, HTMLImageElement> = new Map();
     // Canvases to draw again when the image at a URL comes.
     private readonly waiting: Map<string, Set<HTMLCanvasElement>> = new Map();
+    // Who is told what became of the image at a URL when it comes or fails, see `preload`.
+    private readonly told: Map<string, Array<Told>> = new Map();
     // The URLs the last drawing of each canvas asked for.
     private readonly used: Map<HTMLCanvasElement, Set<string>> = new Map();
     // The images no drawing uses any more, the one used longest ago first.
@@ -570,29 +584,53 @@ class Images {
         let image = this.images.get(url);
 
         if (image === undefined) {
-            image = new Image();
-            image.onload = () => {
+            const made = new Image();
+            made.onload = () => {
                 const canvases = this.waiting.get(url) ?? new Set();
                 this.waiting.delete(url);
                 for (const canvas of canvases) {
                     this.loaded(canvas);
                 }
+                this.tell(url, loadedOf(made));
             };
-            image.onerror = () => {
+            made.onerror = () => {
                 this.waiting.delete(url);
                 console.error(`canvas: the image ${url} failed to load`);
+                this.tell(url, 'Failed');
             };
-            image.src = url;
-            this.images.set(url, image);
+            made.src = url;
+            this.images.set(url, made);
+            image = made;
         }
 
         return image;
     }
 
-    // Loads the image at `url` for drawings to come, and keeps it until one asks for it.
-    public preload(url: string) {
-        this.load(url);
+    // Loads the image at `url` for drawings to come, and keeps it until one asks for it. `told`,
+    // if given, learns what became of it once it comes or fails, or after this call when it came
+    // already, as wasm asks for it in the middle of what it does.
+    public preload(url: string, told?: Told) {
+        const image = this.load(url);
         this.unused.delete(url);
+
+        if (told === undefined) {
+            return;
+        }
+
+        if (image.complete) {
+            const answer = loadedOf(image);
+            queueMicrotask(() => { told(answer); });
+        } else {
+            this.told.set(url, [...this.told.get(url) ?? [], told]);
+        }
+    }
+
+    private tell(url: string, answer: ImageLoaded) {
+        const told = this.told.get(url) ?? [];
+        this.told.delete(url);
+        for (const one of told) {
+            one(answer);
+        }
     }
 
     // The image at `url` for `canvas`, or `null` while it loads, when `canvas` waits for it.
@@ -632,6 +670,10 @@ class Images {
         for (const url of this.unused) {
             if (this.unused.size <= this.kept) {
                 break;
+            }
+            if (this.told.has(url)) {
+                // Loading still, for somebody waiting to be told of it
+                continue;
             }
             this.unused.delete(url);
             const image = this.images.get(url);
@@ -703,9 +745,10 @@ export class Canvases {
         this.drawn.clear();
     }
 
-    // Loads the image at `url` for drawings to come, which then have it at once.
-    public preload(url: string) {
-        this.images.preload(url);
+    // Loads the image at `url` for drawings to come, which then have it at once, and tells `told`
+    // what became of it, if given, see `Images.preload`.
+    public preload(url: string, told?: Told) {
+        this.images.preload(url, told);
     }
 
     public forget(node: Element | Comment | Text) {

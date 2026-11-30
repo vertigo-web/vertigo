@@ -4,18 +4,20 @@ use vertigo_macro::store;
 use crate::{
     DropResource, InstantType, JsJson, JsJsonSerialize,
     dev::{
-        CallbackId, SsrFetchCache, SsrFetchRequest,
+        CallbackId, FutureBox, SsrFetchCache, SsrFetchRequest,
         command::{
             AudioOp, CommandForBrowser, ConsoleLogLevel, DriverDomCommand, ImageOp,
-            LocationCallbackMode, LocationSetMode, LocationTarget, TimerKind, browser_response,
-            decode_json,
+            ImagePreloadAnswer, LocationCallbackMode, LocationSetMode, LocationTarget, TimerKind,
+            browser_response, decode_json,
         },
         command_wire::encode_dom_commands,
     },
     external_api::safe_wrappers,
+    struct_mut::ValueMut,
+    webgl::{ImageLoad, Size},
 };
 
-use super::api_arguments;
+use super::{api_arguments, api_callbacks};
 
 #[store]
 pub fn api_browser_command() -> Rc<CommandForBrowserApi> {
@@ -295,7 +297,37 @@ impl CommandForBrowserApi {
     }
 
     pub fn image_preload(&self, url: String) {
-        exec_command(CommandForBrowser::ImagePreload { url });
+        exec_command(CommandForBrowser::ImagePreload {
+            url,
+            callback: None,
+        });
+    }
+
+    /// See [`crate::Driver::load_image`]. On the server the future never ends, as nothing
+    /// loads there.
+    pub fn image_load(&self, url: String) -> FutureBox<ImageLoad> {
+        let (sender, future) = FutureBox::new();
+        if !self.is_browser() {
+            return future;
+        }
+
+        // Let go of once the answer came
+        let kept: Rc<ValueMut<Option<DropResource>>> = Rc::new(ValueMut::new(None));
+        let (callback, drop) = api_callbacks().register({
+            let (kept, url) = (kept.clone(), url.clone());
+            move |answer| {
+                sender.publish(image_load(url.clone(), answer));
+                kept.set(None);
+                JsJson::Null
+            }
+        });
+        kept.set(Some(drop));
+
+        exec_command(CommandForBrowser::ImagePreload {
+            url,
+            callback: Some(callback),
+        });
+        future
     }
 
     pub fn pointer_lock(&self, dom_id: Option<u64>) {
@@ -343,22 +375,90 @@ impl CommandForBrowserApi {
     }
 }
 
+/// What became of the image at `url`, as `canvas.ts` told it.
+fn image_load(url: String, answer: JsJson) -> ImageLoad {
+    match decode_json::<ImagePreloadAnswer>(answer) {
+        Ok(ImagePreloadAnswer::Loaded { width, height }) => ImageLoad::Loaded {
+            url,
+            size: Size { width, height },
+        },
+        Ok(ImagePreloadAnswer::Failed) => ImageLoad::Failed { url },
+        Err(err) => {
+            log::error!("image_load -> decode error = {err}");
+            ImageLoad::Failed { url }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::{JsJson, JsJsonSerialize, dev::command::CommandForBrowser};
+    use super::image_load;
+    use crate::{
+        JsJson, JsJsonNumber, JsJsonSerialize,
+        dev::{CallbackId, command::CommandForBrowser},
+        webgl::{ImageLoad, Size},
+    };
 
-    /// `api.ts` reads it as `{ ImagePreload: { url } }`.
+    /// `api.ts` reads it as `{ ImagePreload: { url, callback } }`, the callback `null` for an
+    /// image only preloaded.
     #[test]
     fn an_image_preload_is_the_command_the_driver_reads() {
-        let url = ("url".to_string(), JsJson::String("atlas.webp".to_string()));
-        let preload = ("ImagePreload".to_string(), JsJson::Object([url].into()));
+        let preload = |callback: Option<CallbackId>| {
+            CommandForBrowser::ImagePreload {
+                url: "atlas.webp".to_string(),
+                callback,
+            }
+            .to_json()
+        };
+        let command = |callback: JsJson| {
+            let url = ("url".to_string(), JsJson::String("atlas.webp".to_string()));
+            let callback = ("callback".to_string(), callback);
+            let preload = (
+                "ImagePreload".to_string(),
+                JsJson::Object([url, callback].into()),
+            );
+            JsJson::Object([preload].into())
+        };
+
+        assert_eq!(preload(None), command(JsJson::Null));
+        assert_eq!(
+            preload(Some(CallbackId::from_u64(7))),
+            command(JsJson::Number(JsJsonNumber(7.0)))
+        );
+    }
+
+    /// `canvas.ts` tells `{ Loaded: { width, height } }`, or `"Failed"`.
+    #[test]
+    fn an_image_loaded_is_told_with_its_size_or_as_failed() {
+        let number = |value: f64| JsJson::Number(JsJsonNumber(value));
+        let size = [
+            ("width".to_string(), number(640.0)),
+            ("height".to_string(), number(480.0)),
+        ];
+        let loaded = JsJson::Object([("Loaded".to_string(), JsJson::Object(size.into()))].into());
 
         assert_eq!(
-            CommandForBrowser::ImagePreload {
-                url: "atlas.webp".to_string()
+            image_load("a.webp".to_string(), loaded),
+            ImageLoad::Loaded {
+                url: "a.webp".to_string(),
+                size: Size {
+                    width: 640,
+                    height: 480
+                }
             }
-            .to_json(),
-            JsJson::Object([preload].into())
+        );
+        assert_eq!(
+            image_load("b.webp".to_string(), JsJson::String("Failed".to_string())),
+            ImageLoad::Failed {
+                url: "b.webp".to_string()
+            }
+        );
+        assert_eq!(
+            image_load("c.webp".to_string(), JsJson::Null),
+            ImageLoad::Failed {
+                url: "c.webp".to_string()
+            },
+            "an answer that doesn't read is a failure"
         );
     }
 

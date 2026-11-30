@@ -5,6 +5,10 @@
 
 ### Added
 
+* `Driver::load_image`: loads an image as `preload_image` does, and tells what became of it -
+  `ImageLoad::Loaded` with its size, or `Failed` - f. ex. for a page that keeps a map under
+  "Loading..." until the images its drawings ask for are in, so that it isn't seen drawn without
+  them first.
 * `ResponseBody::Text`: a response that isn't JSON - served as `text/plain`, or a body that
   doesn't parse as JSON, f. ex. a Markdown file from `include_static!` - reaches the callback of
   `lazy_cache` and `RequestResponse::into` as its text, where it was the error "Expected JSON

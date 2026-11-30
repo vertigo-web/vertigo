@@ -5,9 +5,10 @@
 // dynamically, and `rollup.config.mjs` fails the build when it imports anything from
 // `wasm_run.js`, which vertigo-cli renames. It is fetched when the first drawing comes, or
 // earlier when the server sent the page with a canvas, see `DriverDom`. Drawings coming before
-// it are kept, the last one of each canvas, and drawn when it is in.
+// it are kept, the last one of each canvas, and drawn when it is in. So are the images loaded
+// beforehand, with who waits to be told of them; a chunk that fails tells them the images failed.
 
-import type { Canvases } from "./canvas";
+import type { Canvases, Told } from "./canvas";
 
 // What `DriverDom` asks of canvases.
 export type CanvasesApi = Pick<Canvases, 'draw' | 'paintDrawn' | 'preload' | 'forget'>;
@@ -17,7 +18,7 @@ export class LazyCanvases {
     private loading = false;
     // What came before the chunk, see `loaded`.
     private readonly drawings: Map<HTMLCanvasElement, Uint8Array> = new Map();
-    private readonly images: Set<string> = new Set();
+    private readonly images: Map<string, Array<Told>> = new Map();
 
     public constructor(
         private readonly load: () => Promise<CanvasesApi> =
@@ -49,13 +50,17 @@ export class LazyCanvases {
         this.canvases?.paintDrawn();
     }
 
-    public preload(url: string) {
+    public preload(url: string, told?: Told) {
         if (this.canvases !== null) {
-            this.canvases.preload(url);
+            this.canvases.preload(url, told);
             return;
         }
 
-        this.images.add(url);
+        const waiting = this.images.get(url) ?? [];
+        if (told !== undefined) {
+            waiting.push(told);
+        }
+        this.images.set(url, waiting);
         this.start();
     }
 
@@ -79,6 +84,13 @@ export class LazyCanvases {
             (error: unknown) => {
                 this.loading = false;
                 console.error('canvas: the code drawing on canvases failed to load', error);
+                // The images stay to be loaded once it is in
+                for (const [url, told] of this.images) {
+                    this.images.set(url, []);
+                    for (const one of told) {
+                        one('Failed');
+                    }
+                }
             },
         );
     }
@@ -88,8 +100,11 @@ export class LazyCanvases {
     private loaded(canvases: CanvasesApi) {
         this.canvases = canvases;
 
-        for (const url of this.images) {
+        for (const [url, told] of this.images) {
             canvases.preload(url);
+            for (const one of told) {
+                canvases.preload(url, one);
+            }
         }
         for (const [canvas, drawing] of this.drawings) {
             canvases.draw(canvas, drawing);

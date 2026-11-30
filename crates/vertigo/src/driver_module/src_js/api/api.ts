@@ -156,6 +156,7 @@ type ExecType
     | {
         ImagePreload: {
             url: string,
+            callback: CallbackId | null,
         }
     }
     | {
@@ -399,9 +400,13 @@ export class Api {
                     value: getRandom(params.min, params.max)
                 };
 
-            case 'ImagePreload':
-                this.dom.preloadImage(params.url);
+            case 'ImagePreload': {
+                const callback_id = params.callback;
+                this.dom.preloadImage(params.url, callback_id === null ? undefined : (value) => {
+                    this.getWasm().wasmCommand({ CallbackCall: { callback_id, value } });
+                });
                 return null;
+            }
 
             case 'PointerLock':
                 this.dom.pointerLock(params.dom_id);

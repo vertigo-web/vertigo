@@ -357,8 +357,12 @@ impl ServerState {
                     .to_json()
                 }
                 CommandForBrowser::HistoryBack => JsJson::Null,
-                // Images are loaded by the browser, for its canvases.
-                CommandForBrowser::ImagePreload { url: _ } => JsJson::Null,
+                // Images are loaded by the browser, for its canvases. Who waits to be told of
+                // one waits on the server forever, as `Driver::load_image` asks only a browser.
+                CommandForBrowser::ImagePreload {
+                    url: _,
+                    callback: _,
+                } => JsJson::Null,
                 // The pointer is locked in the browser, from its listeners.
                 CommandForBrowser::PointerLock { dom_id: _ } => JsJson::Null,
                 // The whole screen, too.

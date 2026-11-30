@@ -9,6 +9,7 @@ import { ModuleControllerType } from "../../../wasm_init";
 import { Metadata } from "../../metadata";
 import { createElement } from "./tags";
 import { LazyCanvases } from "../canvas_lazy";
+import type { Told } from "../canvas";
 import { LazyGpus } from "../gpu_lazy";
 
 export type CommandType = {
@@ -133,9 +134,10 @@ export class DriverDom {
     // `bytes` is the flat command stream - see `dom_wire.ts` and, for the format itself,
     // `crates/vertigo/src/dev/command_wire.rs`. It is a view straight into wasm memory,
     // valid for as long as this call runs, which is why nothing here is deferred.
-    // Loads an image for drawings to come, see `Canvases.preload`.
-    public preloadImage(url: string) {
-        this.canvases.preload(url);
+    // Loads an image for drawings to come, telling `told` what became of it if given, see
+    // `Canvases.preload`.
+    public preloadImage(url: string, told?: Told) {
+        this.canvases.preload(url, told);
     }
 
     /// Locks the pointer to the element of `id`, or lets it go with `null`. Asked for in the
