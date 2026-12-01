@@ -899,9 +899,11 @@ export class WebGpus {
         return true;
     });
 
+    // `took` lets the canvases know a texture took the image at a URL, see `Images.release`.
     // `gpu` is the browser's WebGPU, if it has it.
     public constructor(
         private readonly tell: Tell,
+        private readonly took: (url: string) => void,
         private readonly gpu: () => GPU | undefined = () => ('gpu' in navigator ? navigator.gpu : undefined),
     ) {}
 
@@ -1109,6 +1111,7 @@ export class WebGpus {
             image.crossOrigin = cors;
         }
         image.onload = () => {
+            this.took(url);
             const device = context.device;
             if (!current() || device === null) {
                 return;
@@ -1145,6 +1148,7 @@ export class WebGpus {
             this.told(context, [3, texture, width, height]);
         };
         image.onerror = () => {
+            this.took(url);
             failed();
         };
         image.src = url;

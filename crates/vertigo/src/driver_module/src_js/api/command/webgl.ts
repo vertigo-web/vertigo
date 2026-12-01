@@ -481,7 +481,8 @@ export class WebGls {
         return true;
     });
 
-    public constructor(private readonly tell: Tell) {}
+    // `took` lets the canvases know a texture took the image at a URL, see `Images.release`.
+    public constructor(private readonly tell: Tell, private readonly took: (url: string) => void) {}
 
     // `bytes` is good only for the call it came in (see `DriverDom.update`): it is played now.
     public run(node: Element, bytes: Uint8Array) {
@@ -587,6 +588,7 @@ export class WebGls {
             image.crossOrigin = cors;
         }
         image.onload = () => {
+            this.took(url);
             if (!current()) {
                 return;
             }
@@ -634,6 +636,7 @@ export class WebGls {
             }
         };
         image.onerror = () => {
+            this.took(url);
             failed();
         };
         image.src = url;

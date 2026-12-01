@@ -950,6 +950,21 @@ console.log("\n--- Test canvas: loading images ---");
     through('r3', 'r4', 'r5', 'r1');
     assert(made('r1') === 1, 'and so is one no drawing used any more, loaded beforehand again');
 
+    // Taken by a texture (see `WebGls`), which needs it no more.
+    few.preload('t1');
+    few.release('t1');
+    through('t2', 't3', 't4');
+    drawFew(moving, 't1');
+    assert(made('t1') === 2, 'an image loaded beforehand that a texture took is let go as the others');
+    const showing = new FakeCanvas();
+    drawFew(showing, 'd1');
+    few.release('d1');
+    through('d2', 'd3', 'd4');
+    drawFew(showing, 'd1');
+    assert(made('d1') === 1, 'but not one a drawing uses');
+    few.release('nowhere.webp');
+    assert(made('nowhere.webp') === 0, 'and one never loaded is not loaded for it');
+
     const closed = new FakeCanvas();
     drawFew(closed, 'g1');
     few.forget(closed as unknown as Element);

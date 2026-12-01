@@ -101,6 +101,8 @@ ci:
     # which turns `ssr-timings` on - so without this line the build that actually ships is
     # the one nothing lints.
     cargo clippy --locked -p vertigo-cli --tests -- -Dwarnings
+    # The docs of the published crates, a broken link failing
+    RUSTDOCFLAGS="-D warnings" cargo doc --locked -p vertigo -p vertigo-macro -p vertigo-cli -p vertigo-testing --all-features --no-deps
     cargo fmt -- --check
     tests/check_versions.sh
     tests/check_licenses.sh

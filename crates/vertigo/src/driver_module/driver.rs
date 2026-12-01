@@ -385,7 +385,9 @@ impl Driver {
     /// Loads the image at `url` in the background, so that a drawing asking for it later has it
     /// at once instead of being drawn without it first, see [`Drawing::draw_image`]. Each image
     /// loads once, whether a drawing or this asked for it first, and stays loaded until a drawing
-    /// asks for it, then as long as [`Drawing::draw_image`] says. Nothing happens during SSR.
+    /// or a texture asks for it ([`WebGl::texture_image_url`],
+    /// [`WebGpu::create_texture_from_url`]), then as long as [`Drawing::draw_image`] says. Nothing
+    /// happens during SSR.
     ///
     /// ```rust
     /// use vertigo::get_driver;
@@ -395,6 +397,8 @@ impl Driver {
     /// ```
     ///
     /// [`Drawing::draw_image`]: crate::Drawing::draw_image
+    /// [`WebGl::texture_image_url`]: crate::webgl::WebGl::texture_image_url
+    /// [`WebGpu::create_texture_from_url`]: crate::webgpu::WebGpu::create_texture_from_url
     pub fn preload_image(&self, url: impl Into<String>) {
         api_browser_command().image_preload(url.into());
     }

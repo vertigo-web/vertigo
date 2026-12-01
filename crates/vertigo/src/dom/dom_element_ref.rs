@@ -26,7 +26,7 @@ impl DomElementRef {
 
     /// Locks the pointer to this element: the mouse's pointer disappears and stays put, and its
     /// moves come to the element's pointer listeners as [`PointerEvent::movement_x`] and
-    /// [`movement_y`](PointerEvent::movement_y) - f. ex. for a game to look around with the mouse.
+    /// [`movement_y`] - f. ex. for a game to look around with the mouse.
     ///
     /// The browser locks it only right after a click or a key pressed on the page, so this goes
     /// in their listener. It lets the pointer go on Esc, which the page doesn't hear then, and

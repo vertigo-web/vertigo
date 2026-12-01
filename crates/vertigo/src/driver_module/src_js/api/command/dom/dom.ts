@@ -115,8 +115,11 @@ export class DriverDom {
         this.appLocation = appLocation;
         this.nodes = new MapNodes();
         this.callbacks = new CallbackManager(getWasm);
+        // An image a texture took is one less for the canvases to keep
         this.gpus = new LazyGpus((callback_id, event) => {
             getWasm().wasmCommand({ CallbackCall: { callback_id, value: event } });
+        }, (url) => {
+            this.canvases.release(url);
         });
 
         // A canvas the server sent gets a drawing once the wasm runs, so the code drawing it

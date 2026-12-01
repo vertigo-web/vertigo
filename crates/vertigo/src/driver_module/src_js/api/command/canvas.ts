@@ -561,8 +561,8 @@ const loadedOf = (image: HTMLImageElement): ImageLoaded =>
 // those no drawing uses any more, the last `kept` stay too, so that an animation going through a
 // few, or a map scrolled back, has them at once. Older ones are let go, so that a map that has
 // shown thousands of tiles doesn't hold them all, and load again if a drawing asks for them. One
-// loaded beforehand stays until a drawing asks for it, and one somebody waits to be told of until
-// it comes. One that fails to load stays left out while it is kept.
+// loaded beforehand stays until a drawing or a texture asks for it, and one somebody waits to be
+// told of until it comes. One that fails to load stays left out while it is kept.
 class Images {
     private readonly images: Map<string, HTMLImageElement> = new Map();
     // Canvases to draw again when the image at a URL comes.
@@ -649,8 +649,7 @@ class Images {
     }
 
     // The last drawing of `canvas` asked for the images at `urls`, and for no others. The images
-    // it asked for before and no drawing uses any more join the unused ones, of which those
-    // beyond the last `kept` are let go.
+    // it asked for before and no drawing uses any more join the unused ones, see `evict`.
     public use(canvas: HTMLCanvasElement, urls: Set<string>) {
         const before = this.used.get(canvas) ?? [];
         this.used.set(canvas, urls);
@@ -659,14 +658,39 @@ class Images {
             this.unused.delete(url);
         }
 
-        // A page has a few canvases, so asking each is cheap.
-        const all = [...this.used.values()];
         for (const url of before) {
-            if (!all.some((other) => other.has(url))) {
+            if (!this.inUse(url)) {
                 this.unused.add(url);
             }
         }
 
+        this.evict();
+    }
+
+    // A texture took the image at `url` (see `WebGls.load`), which on the GPU it needs no more:
+    // unless a drawing uses it, it is one no drawing uses any more, the latest. So one loaded
+    // beforehand for a texture is let go as the others.
+    public release(url: string) {
+        if (this.images.has(url) && !this.inUse(url)) {
+            this.unused.delete(url);
+            this.unused.add(url);
+            this.evict();
+        }
+    }
+
+    // Whether a drawing uses the image at `url`. A page has a few canvases, so asking each is
+    // cheap.
+    private inUse(url: string): boolean {
+        for (const urls of this.used.values()) {
+            if (urls.has(url)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Of the images no drawing uses any more, those beyond the last `kept` are let go.
+    private evict() {
         for (const url of this.unused) {
             if (this.unused.size <= this.kept) {
                 break;
@@ -749,6 +773,11 @@ export class Canvases {
     // what became of it, if given, see `Images.preload`.
     public preload(url: string, told?: Told) {
         this.images.preload(url, told);
+    }
+
+    // A texture took the image at `url`, see `Images.release`.
+    public release(url: string) {
+        this.images.release(url);
     }
 
     public forget(node: Element | Comment | Text) {

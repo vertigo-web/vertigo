@@ -20,11 +20,12 @@ export class LazyGpus {
 
     private readonly load: () => Promise<GpusApi>;
 
-    // `tell` is how the canvases tell wasm of themselves, see `CanvasSizes`.
-    public constructor(tell: Tell, load?: () => Promise<GpusApi>) {
+    // `tell` is how the canvases tell wasm of themselves, see `CanvasSizes`, and `took` that a
+    // texture took the image at a URL, see `Images.release`.
+    public constructor(tell: Tell, took: (url: string) => void, load?: () => Promise<GpusApi>) {
         this.load = load ?? (async () => {
             const gpu = await import("./gpu");
-            return { webgl: new gpu.WebGls(tell), webgpu: new gpu.WebGpus(tell) };
+            return { webgl: new gpu.WebGls(tell, took), webgpu: new gpu.WebGpus(tell, took) };
         });
     }
 

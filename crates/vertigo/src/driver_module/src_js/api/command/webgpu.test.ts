@@ -400,8 +400,10 @@ console.log("\n--- Test webgpu: devices of canvases ---");
     const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
     const told: Array<string> = [];
+    // The images textures took, see `Images.release`.
+    const took: Array<string> = [];
     const webgpus = new WebGpus((callback, event) => { told.push(`${callback}: ${event.join(',')}`); },
-        () => (hasGpu ? gpu as unknown as GPU : undefined));
+        (url) => { took.push(url); }, () => (hasGpu ? gpu as unknown as GPU : undefined));
     const run = (canvas: FakeCanvas, bytes: Uint8Array) => webgpus.run(canvas as unknown as Element, bytes);
     const resized = (canvas: FakeCanvas, width: number, height: number) =>
         watchers[0]?.([{ target: canvas, contentRect: { width, height } }]);
@@ -567,6 +569,8 @@ console.log("\n--- Test webgpu: devices of canvases ---");
         same(told.slice(before + 1), ['11: 4,2', '11: 4,3'], 'an image that does not go in otherwise is told of as not loaded');
         assert(errors.length === 2, 'and the console');
         assert(images.length === 4, 'none loaded again');
+        same(took, ['/a.png', '/a.png', 'https://cdn.test/b.png', '/c.png'],
+            'the canvases are told a texture took each image that came, and keep it no more for it');
     // A failed assertion rejects, which ends node with an error.
     })();
 }

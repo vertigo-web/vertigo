@@ -734,7 +734,9 @@ impl WebGl {
     /// from another origin needs CORS headers allowing it, as WebGL reads its pixels. One of the
     /// page's own is the image the browser has for canvases or loaded with
     /// [`Driver::preload_image`](crate::Driver::preload_image), not fetched again - unless its
-    /// address redirects to another origin: then it is fetched once more, with CORS.
+    /// address redirects to another origin: then it is fetched once more, with CORS. Once the
+    /// texture has it, one loaded beforehand is kept as an image no drawing uses any more, see
+    /// [`Drawing::draw_image`](crate::Drawing::draw_image).
     ///
     /// ```rust
     /// use vertigo::dom_element;

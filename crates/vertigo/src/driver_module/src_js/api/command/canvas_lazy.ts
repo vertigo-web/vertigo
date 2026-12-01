@@ -11,7 +11,7 @@
 import type { Canvases, Told } from "./canvas";
 
 // What `DriverDom` asks of canvases.
-export type CanvasesApi = Pick<Canvases, 'draw' | 'paintDrawn' | 'preload' | 'forget'>;
+export type CanvasesApi = Pick<Canvases, 'draw' | 'paintDrawn' | 'preload' | 'release' | 'forget'>;
 
 export class LazyCanvases {
     private canvases: CanvasesApi | null = null;
@@ -19,6 +19,8 @@ export class LazyCanvases {
     // What came before the chunk, see `loaded`.
     private readonly drawings: Map<HTMLCanvasElement, Uint8Array> = new Map();
     private readonly images: Map<string, Array<Told>> = new Map();
+    // Of those images, the ones a texture took meanwhile, see `release`.
+    private readonly released: Set<string> = new Set();
 
     public constructor(
         private readonly load: () => Promise<CanvasesApi> =
@@ -64,6 +66,16 @@ export class LazyCanvases {
         this.start();
     }
 
+    // A texture took the image at `url`, see `Images.release`. One loaded beforehand that waits
+    // for the chunk is let go once it is in, after who waits for it is told.
+    public release(url: string) {
+        if (this.canvases !== null) {
+            this.canvases.release(url);
+        } else if (this.images.has(url)) {
+            this.released.add(url);
+        }
+    }
+
     public forget(node: Element | Comment | Text) {
         if (this.canvases !== null) {
             this.canvases.forget(node);
@@ -106,10 +118,14 @@ export class LazyCanvases {
                 canvases.preload(url, one);
             }
         }
+        for (const url of this.released) {
+            canvases.release(url);
+        }
         for (const [canvas, drawing] of this.drawings) {
             canvases.draw(canvas, drawing);
         }
         this.images.clear();
+        this.released.clear();
         this.drawings.clear();
 
         canvases.paintDrawn();

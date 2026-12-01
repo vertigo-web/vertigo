@@ -44,7 +44,7 @@ const chunk = () => {
         run: (node, bytes) => { log.push(`${api} ${nameOf(node)} ${bytes.join(',')}`); },
         forget: (node) => { log.push(`${api} forget ${nameOf(node)}`); },
     });
-    const lazy = new LazyGpus(() => {}, () => {
+    const lazy = new LazyGpus(() => {}, () => {}, () => {
         loads += 1;
         return new Promise((ok, failed) => {
             resolve = () => ok({ webgl: contexts('webgl'), webgpu: contexts('webgpu') });
