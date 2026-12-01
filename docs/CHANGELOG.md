@@ -28,6 +28,10 @@
   Before, a texture fetched it once more: on a slow link it waited behind the other images, and
   with the cache off it downloaded it all again. An address of the page's own that redirects to
   another origin is fetched once more, with CORS, as before.
+* An image loaded with `Driver::preload_image` or `load_image` and then put in a texture with
+  `WebGl::texture_image_url` or `WebGpu::create_texture_from_url` is kept as one no drawing uses
+  any more - the last 64 of those stay - where before it stayed till the page was left, as no
+  drawing asked for it: a game preloading the atlases of each level held them all.
 * A request the server-side rendering got no response to - f. ex. a timeout of a busy server -
   stays out of the page's fetch cache, so the browser fetches it itself after hydration. Before,
   the browser took the error from the page and showed it till the page was reloaded.

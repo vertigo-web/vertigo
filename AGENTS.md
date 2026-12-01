@@ -41,6 +41,7 @@ vertigo? Read [crates/vertigo/docs/agents.md](crates/vertigo/docs/agents.md) ins
 `just` lists all recipes. It needs just 1.46 or newer.
 
 - `just ci` - what CI runs: clippy on `wasm32-unknown-unknown` and on the host, all tests,
+  rustdoc of the published crates with warnings denied (a broken doc link fails),
   `cargo fmt --check`, version and license checks, JS tests, the `vertigo new` template check.
   Run it before calling a change done.
 - `just unit-tests` - `cargo test --all-features`

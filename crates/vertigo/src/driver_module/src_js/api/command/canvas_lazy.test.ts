@@ -39,6 +39,7 @@ const recording = (log: Array<string>): CanvasesApi => ({
         log.push(told === undefined ? `preload ${url}` : `preload ${url} told`);
         told?.({ Loaded: { width: 4, height: 3 } });
     },
+    release: (url) => { log.push(`release ${url}`); },
     forget: (node) => { log.push(`forget ${nameOf(node)}`); },
 });
 
@@ -170,6 +171,25 @@ async function testToldOfImages() {
     same(answers, ['cat "Failed"', 'dog {"Loaded":{"width":4,"height":3}}'], 'of what became of them');
 }
 
+async function testTakenByATexture() {
+    console.log("\n--- Test canvas chunk: images a texture took ---");
+    const { canvases, log, resolve } = chunk();
+    const answers: Array<string> = [];
+
+    canvases.preload('/cat.png', (answer) => { answers.push(`cat ${JSON.stringify(answer)}`); });
+    canvases.release('/cat.png');
+    canvases.release('/dog.png');
+    resolve();
+    await settled();
+    same(log, ['preload /cat.png', 'preload /cat.png told', 'release /cat.png', 'paintDrawn'],
+        'an image loaded beforehand that a texture took meanwhile is let go once the chunk is in');
+    same(answers, ['cat {"Loaded":{"width":4,"height":3}}'], 'after who waits for it is told');
+
+    log.length = 0;
+    canvases.release('/cow.png');
+    same(log, ['release /cow.png'], 'and once it is in, at once');
+}
+
 function testNotACanvas() {
     console.log("\n--- Test canvas chunk: not a canvas ---");
     const { canvases, loads } = chunk();
@@ -189,6 +209,7 @@ async function main() {
     await testPrefetch();
     await testFailedLoad();
     await testToldOfImages();
+    await testTakenByATexture();
     testNotACanvas();
 }
 

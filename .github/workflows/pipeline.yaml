@@ -55,6 +55,12 @@ jobs:
       - name: Unit tests
         run: cargo test -p vertigo -p vertigo-macro -p vertigo-demo -p vertigo-example-counter -p vertigo-example-router -p vertigo-example-trafficlights --all-features --locked
 
+      # Docs of the published crates, as docs.rs builds them: a broken link fails
+      - name: Docs
+        run: cargo doc -p vertigo -p vertigo-macro -p vertigo-cli -p vertigo-testing --all-features --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+
       # Test creating new app from templates
       - name: Install specific version of binaryen
         uses: sigoden/install-binary@v1

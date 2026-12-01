@@ -266,7 +266,10 @@ console.log("\n--- Test webgl: contexts and their size ---");
 
     // What the canvases told wasm, by callback.
     const told: Array<string> = [];
-    const webgls = new WebGls((callback, event) => { told.push(`${callback}: ${event.join(',')}`); });
+    // The images textures took, see `Images.release`.
+    const took: Array<string> = [];
+    const webgls = new WebGls((callback, event) => { told.push(`${callback}: ${event.join(',')}`); },
+        (url) => { took.push(url); });
     const run = (canvas: FakeCanvas, bytes: Uint8Array) => webgls.run(canvas as unknown as Element, bytes);
     const resized = (canvas: FakeCanvas, width: number, height: number) =>
         watchers[0]?.([{ target: canvas, contentRect: { width, height } }]);
@@ -406,6 +409,8 @@ console.log("\n--- Test webgl: contexts and their size ---");
         console.error = error2;
     }
     same(told.slice(5), ['7: 3,11'], 'as of an image that did not load');
+    same(took, ['/a.png', 'https://cdn.test/b.png'],
+        'the canvases are told a texture took each image, loaded or not, and keep it no more for it');
 
     run(canvas, calls(image(10, '/c.png', false), image(10, '/d.png', false)));
     canvas.log.length = 0;
