@@ -25,6 +25,10 @@
   gets the body of the response as `ResponseBody`, with `Json` and `Text`, and `RequestBody` is
   the body of a request only. `body.into::<T>()` reads as before; a callback that names the type
   `RequestBody` names `ResponseBody` now.
+* vertigo-cli and the fullstack template build actix-web and awc without `cookies`, so an app
+  doesn't get cookie 0.16 (RUSTSEC-2026-0594, fixed only in 0.18, which actix-web 4 can't take).
+  vertigo-cli reads the request's cookies from its header as before. An app using
+  `actix_web::cookie` or `HttpRequest::cookie` turns on `cookies` in its own actix-web.
 
 ### Fixed
 

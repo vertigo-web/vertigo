@@ -18,12 +18,14 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
-use fantoccini::{Client, ClientBuilder, Locator};
 use fantoccini_tests::{Ctx, TestResult};
 use vertigo_bench_report::{
     Artifact, Meta, Metric, Row, Run, Suite, now_unix, parse_samples, scale,
 };
 use vertigo_cli::{BuildOpts, CommonOpts, ServeOpts, build, serve};
+use vertigo_testing::thirtyfour::{
+    By, DesiredCapabilities, WebDriver, error::WebDriverErrorInner, prelude::ElementQueryable,
+};
 
 /// Distinct from `reactive_bench` (5556): cargo may run the test binaries concurrently.
 const PORT: u16 = 5557;
@@ -208,8 +210,7 @@ async fn dom_bench() -> TestResult {
 
     tokio::time::sleep(Duration::from_secs(1)).await;
 
-    let client = ClientBuilder::native()
-        .connect("http://localhost:9515")
+    let client = WebDriver::new("http://localhost:9515", DesiredCapabilities::chrome())
         .await
         .ctx("failed to connect to WebDriver - is chromedriver running on :9515?")?;
 
@@ -217,7 +218,7 @@ async fn dom_bench() -> TestResult {
     // through the URL rather than the environment because the app is in the browser.
     let site_url = format!("http://127.0.0.1:{PORT}/?scale={}", scale());
     println!("Opening {site_url}");
-    client.goto(&site_url).await.ctx("goto failed")?;
+    client.goto(site_url.as_str()).await.ctx("goto failed")?;
 
     println!("Waiting for the benchmark to finish (timeout {RUN_TIMEOUT:?})");
     wait_for_done(&client, RUN_TIMEOUT).await;
@@ -230,7 +231,7 @@ async fn dom_bench() -> TestResult {
 
     let rows = parse_report(&report);
 
-    client.close().await.ctx("close failed")?;
+    client.quit().await.ctx("close failed")?;
     sender.send(1).ok();
     tokio::time::sleep(Duration::from_secs(1)).await;
 
@@ -488,14 +489,13 @@ fn assert_paired_operations_balance(rows: &[Reported]) {
     }
 }
 
-/// `Client::find` does not retry, so use the waiter - and on timeout say what the page was
+/// `WebDriver::find` does not retry, so use the waiter - and on timeout say what the page was
 /// doing rather than just that an element was missing.
-async fn wait_for_done(client: &Client, timeout: Duration) {
+async fn wait_for_done(client: &WebDriver, timeout: Duration) {
     let found = client
-        .wait()
-        .at_most(timeout)
-        .every(Duration::from_millis(250))
-        .for_element(Locator::Id("bench-done"))
+        .query(By::Id("bench-done"))
+        .wait(timeout, Duration::from_millis(250))
+        .first()
         .await;
 
     if let Err(err) = found {
@@ -508,11 +508,11 @@ async fn wait_for_done(client: &Client, timeout: Duration) {
     }
 }
 
-async fn text_of(client: &Client, id: &str) -> Option<String> {
-    match client.find(Locator::Id(id)).await {
+async fn text_of(client: &WebDriver, id: &str) -> Option<String> {
+    match client.find(By::Id(id)).await {
         Ok(element) => element.text().await.ok(),
         // A missing element is an answer; anything else means the session is in trouble.
-        Err(err) if err.is_no_such_element() => None,
+        Err(err) if matches!(err.as_inner(), WebDriverErrorInner::NoSuchElement(_)) => None,
         Err(err) => panic!("WebDriver failed reading #{id}: {err}"),
     }
 }
