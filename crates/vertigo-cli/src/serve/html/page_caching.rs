@@ -14,6 +14,8 @@ pub struct PageCaching {
     varies_on_languages: bool,
     /// A fetch carried somebody's credentials: a bearer token, or the browser's cookies
     personal: bool,
+    /// The render ran out of time, and the page went without what it was still waiting for
+    unfinished: bool,
 }
 
 impl PageCaching {
@@ -41,10 +43,15 @@ impl PageCaching {
         self.varies_on_languages = true;
     }
 
+    /// Notes that the render ran out of time, so the page goes unfinished.
+    pub fn ran_out_of_time(&mut self) {
+        self.unfinished = true;
+    }
+
     /// Adds the headers to the response with the page.
     ///
     /// A personal page is `no-store` rather than `no-cache`, which would still let the browser
-    /// keep it on disk.
+    /// keep it on disk. An unfinished one is `no-store` too, a cache would give it as the page.
     ///
     /// `Vary: cookie` goes on any page that fetched from the own origin, also one rendered
     /// without cookies, as that's the one a cache could give to somebody with them: hydration
@@ -56,6 +63,10 @@ impl PageCaching {
             response
                 .headers
                 .insert("cache-control".into(), "private, no-store".into());
+        } else if self.unfinished {
+            response
+                .headers
+                .insert("cache-control".into(), "no-store".into());
         }
 
         let vary = [
@@ -186,6 +197,24 @@ mod tests {
             headers(caching),
             expected(None, Some("cookie, accept-language"))
         );
+    }
+
+    #[test]
+    fn an_unfinished_page_is_kept_by_nobody() {
+        let mut caching = PageCaching::default();
+        caching.fetched(&request(None), &local(), None);
+        caching.ran_out_of_time();
+
+        assert_eq!(headers(caching), expected(Some("no-store"), VARY));
+    }
+
+    #[test]
+    fn an_unfinished_personal_page_stays_private() {
+        let mut caching = PageCaching::default();
+        caching.fetched(&request(None), &local(), COOKIE);
+        caching.ran_out_of_time();
+
+        assert_eq!(headers(caching), expected(PRIVATE, VARY));
     }
 
     #[test]

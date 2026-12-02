@@ -46,6 +46,10 @@ pub fn get_now() -> Duration {
     }
 }
 
+/// How long a page may render on the server. Past it, the page goes as the render left it, see
+/// [`HtmlResponse::process_message`].
+pub(crate) const SSR_TIMEOUT: Duration = Duration::from_secs(10);
+
 pub type ServerStateMap = HashMap<String, Arc<ServerState>>;
 
 static STATE: OnceLock<Arc<RwLock<ServerStateMap>>> = OnceLock::new();
@@ -444,7 +448,7 @@ impl ServerState {
             let sender = sender.clone();
 
             async move {
-                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                tokio::time::sleep(SSR_TIMEOUT).await;
                 let _ = sender.send(Message::TimeoutAndSendResponse);
             }
         });
