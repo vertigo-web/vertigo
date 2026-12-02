@@ -1,6 +1,6 @@
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, OnceLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -23,7 +23,9 @@ use super::{
     html::HtmlResponse,
     mount_path::MountConfig,
     precompress::{Precompressed, precompress},
-    request_headers::{RequestHeaders, accept_languages, forwarded_cookies, readable_cookies},
+    request_headers::{
+        RequestHeaders, accept_languages, forwarded_cookies, readable_cookies, withheld_cookies,
+    },
     request_state::RequestState,
     response_state::ResponseState,
     timings::SsrProbe,
@@ -60,6 +62,9 @@ pub struct ServerState {
     precompressed: Arc<Precompressed>,
     pub mount_config: MountConfig,
     pub port_watch: Option<u16>,
+    /// The cookies the app read during SSR that the request had but the render may not read,
+    /// already warned of, so each is warned of once.
+    warned_cookies: Arc<Mutex<HashSet<String>>>,
 }
 
 impl ServerState {
@@ -102,6 +107,7 @@ impl ServerState {
                 precompressed: Arc::new(precompressed),
                 mount_config: mount_config.clone(),
                 port_watch,
+                warned_cookies: Arc::default(),
             }),
         );
 
@@ -207,6 +213,11 @@ impl ServerState {
             ),
         };
 
+        let withheld = headers
+            .cookie
+            .map(|cookie| withheld_cookies(cookie, &self.mount_config.ssr_cookies))
+            .unwrap_or_default();
+
         let fetch = FetchCache::new();
 
         let instantiate_mark = probe.start();
@@ -214,6 +225,7 @@ impl ServerState {
             let sender = sender.clone();
             let probe = probe.clone();
             let ssr_cookies = self.mount_config.ssr_cookies.clone();
+            let warned_cookies = self.warned_cookies.clone();
 
             move |request: RequestState, command| match command {
                 CommandForBrowser::FetchCacheGet => {
@@ -292,6 +304,7 @@ impl ServerState {
                 }
                 CommandForBrowser::CookieGet { name } => {
                     note_cookie_read(&sender, &ssr_cookies, &name);
+                    warn_of_withheld_cookie(&withheld, &warned_cookies, &name);
 
                     browser_response::CookieGet {
                         value: request.cookie(&name),
@@ -305,6 +318,7 @@ impl ServerState {
                 } => JsJson::Null,
                 CommandForBrowser::CookieJsonGet { name } => {
                     note_cookie_read(&sender, &ssr_cookies, &name);
+                    warn_of_withheld_cookie(&withheld, &warned_cookies, &name);
 
                     browser_response::CookieJsonGet {
                         value: request.cookie_json(&name),
@@ -497,6 +511,36 @@ fn note_cookie_read(sender: &UnboundedSender<Message>, ssr_cookies: &[String], n
     }
 }
 
+/// Warns that the app read the cookie `name` during SSR, which the request has with a value but the
+/// render may not read: the app got it empty and rendered the page as without it, while in the
+/// browser it gets the value, so the page changes when the app takes it over. Once for each
+/// cookie, as long as the server runs.
+fn warn_of_withheld_cookie(
+    withheld: &HashSet<String>,
+    warned: &Mutex<HashSet<String>>,
+    name: &str,
+) {
+    if first_withheld_read(withheld, warned, name) {
+        log::warn!(
+            "The app read the cookie {name:?} while the server rendered the page, which the \
+             render may not read: it got it empty, while the browser has it, so the page changes \
+             when the app takes it over. If the page depends on it, name it with \
+             MountConfigBuilder::ssr_cookie or --ssr-cookie, unless it is HttpOnly. Said once \
+             for each cookie."
+        );
+    }
+}
+
+/// Whether `name` is a cookie of the request the render may not read, not warned of yet on this
+/// server; it counts as warned of from now on.
+fn first_withheld_read(
+    withheld: &HashSet<String>,
+    warned: &Mutex<HashSet<String>>,
+    name: &str,
+) -> bool {
+    withheld.contains(name) && warned.lock().insert(name.to_string())
+}
+
 fn build_module_wasm(
     engine: &Engine,
     mount_path: &MountConfig,
@@ -526,4 +570,24 @@ fn build_module_wasm(
     let elapsed = now.elapsed();
     log::info!("WASM module compiled in {} ms.", elapsed.as_millis());
     Ok((module, elapsed))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use parking_lot::Mutex;
+
+    use super::first_withheld_read;
+
+    #[test]
+    fn a_cookie_withheld_from_the_render_is_warned_of_once() {
+        let withheld = HashSet::from(["side".to_string()]);
+        let warned = Mutex::new(HashSet::new());
+
+        assert!(first_withheld_read(&withheld, &warned, "side"));
+        assert!(!first_withheld_read(&withheld, &warned, "side"));
+        // One the render may read, or the request doesn't have, reads the same in the browser
+        assert!(!first_withheld_read(&withheld, &warned, "lang"));
+    }
 }

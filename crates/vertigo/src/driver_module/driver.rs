@@ -172,11 +172,17 @@ impl Driver {
     }
 
     /// Gets a cookie by name
+    ///
+    /// While the server renders the page, only the cookies it passes to the render are read, the
+    /// others as empty: name the ones the page depends on with `MountConfigBuilder::ssr_cookie`
+    /// of vertigo-cli, or `--ssr-cookie`, or the page changes when the app takes it over. The
+    /// server warns in its log of a read of one the request has.
     pub fn cookie_get(&self, cname: &str) -> String {
         api_browser_command().cookie_get(cname.into())
     }
 
-    /// Gets a JsJson cookie by name
+    /// Gets a JsJson cookie by name, which the server renders the page by as by
+    /// [`Driver::cookie_get`]
     pub fn cookie_get_json(&self, cname: &str) -> JsJson {
         api_browser_command().cookie_json_get(cname.into())
     }

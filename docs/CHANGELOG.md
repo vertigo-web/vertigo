@@ -13,6 +13,11 @@
   doesn't parse as JSON, f. ex. a Markdown file from `include_static!` - reaches the callback of
   `lazy_cache` and `RequestResponse::into` as its text, where it was the error "Expected JSON
   response, got text".
+* vertigo-cli: a warning in the log when the app reads during SSR a cookie the request has with a
+  value but the render may not read - one not named with `MountConfigBuilder::ssr_cookie` or
+  `--ssr-cookie` - once for each cookie as long as the server runs. The app gets it empty there and
+  with its value in the browser, so the page changes when the app takes it over, f. ex. the width
+  of a panel the user set jumps.
 
 ### Changed
 

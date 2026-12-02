@@ -53,7 +53,7 @@ pub struct ServeOptsInner {
     /// `--ssr-cookie lang --ssr-cookie theme`
     ///
     /// (only one the browser shows the app too, not `HttpOnly`: the server would render what the
-    /// browser can't)
+    /// browser can't; the log warns of another the app reads)
     #[arg(long)]
     pub ssr_cookie: Vec<String>,
 
