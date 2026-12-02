@@ -11,6 +11,7 @@ use crate::serve::{
     html::{fetch_cache::FetchCache, html_build_response::build_response},
     mount_path::MountConfig,
     response_state::ResponseState,
+    server_state::SSR_TIMEOUT,
     timings::SsrProbe,
     wasm::{Message, WasmInstance},
 };
@@ -94,11 +95,30 @@ impl HtmlResponse {
         response
     }
 
+    /// The page as the render left it when it ran out of time, without what it was still
+    /// waiting for. No cache may keep it (`no-store`), and unless the app has set an error
+    /// status, it goes as `503` with `Retry-After`, so a crawler comes back for the whole page
+    /// rather than index this one. A browser shows it all the same, and the app fetches what's
+    /// missing after hydration.
+    fn build_unfinished_response(&mut self) -> ResponseState {
+        self.caching.ran_out_of_time();
+        self.status = unfinished_status(self.status);
+
+        let mut response = self.build_response();
+        if response.status == StatusCode::SERVICE_UNAVAILABLE.as_u16() {
+            // as long as the render had
+            response
+                .headers
+                .insert("retry-after".into(), SSR_TIMEOUT.as_secs().to_string());
+        }
+        response
+    }
+
     pub fn process_message(&mut self, message: Message) -> Option<ResponseState> {
         match message {
             Message::TimeoutAndSendResponse => {
-                log::info!("timeout");
-                Some(self.build_response())
+                log::info!("timeout: {}", self.local_url);
+                Some(self.build_unfinished_response())
             }
             Message::DomUpdate(update) => {
                 self.feed(update);
@@ -208,5 +228,41 @@ impl HtmlResponse {
                 None
             }
         }
+    }
+}
+
+/// The status of a page whose render ran out of time: the error the app has set, if any, or `503`.
+fn unfinished_status(status: StatusCode) -> StatusCode {
+    if status.is_client_error() || status.is_server_error() {
+        status
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use actix_web::http::StatusCode;
+
+    use super::unfinished_status;
+
+    #[test]
+    fn an_unfinished_page_is_unavailable() {
+        assert_eq!(
+            unfinished_status(StatusCode::OK),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+
+    #[test]
+    fn an_unfinished_page_keeps_the_error_of_the_app() {
+        assert_eq!(
+            unfinished_status(StatusCode::NOT_FOUND),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            unfinished_status(StatusCode::BAD_GATEWAY),
+            StatusCode::BAD_GATEWAY
+        );
     }
 }

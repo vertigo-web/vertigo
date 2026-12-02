@@ -44,6 +44,11 @@
 * A request the server-side rendering got no response to - f. ex. a timeout of a busy server -
   stays out of the page's fetch cache, so the browser fetches it itself after hydration. Before,
   the browser took the error from the page and showed it till the page was reloaded.
+* vertigo-cli: a page whose server-side rendering runs out of time (10 s) goes as `503` with
+  `Retry-After` and `Cache-Control: no-store`, or with the error status the app has set and
+  `no-store`. Before, it went as `200`, so a cache on the way (nginx, a CDN) could keep the
+  unfinished page - f. ex. one still "Loading..." - and give it to everyone, and a crawler index
+  it. The browser shows it as before, and the app fetches what's missing after hydration.
 * A nested rule set of `css!` with a character outside ASCII - f. ex. `::after { content: '✓'; };`
   or a selector `[title='żółć'] { ... }` - is cut at its brackets. Before, they were found by the
   number of a character and the rule set cut at that many bytes, so it lost its end, the console
