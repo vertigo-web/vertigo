@@ -321,7 +321,11 @@ dom! {
 
 Relative URLs like `/api/posts` work in the browser. During SSR the server needs to know where
 to send them: the fullstack template sets `ssr_fetch_base` for this. Data that depends on
-cookies needs care during SSR, see the [`LazyCache`](crate::LazyCache) docs.
+cookies needs care during SSR, see the [`LazyCache`](crate::LazyCache) docs. A cookie the page
+reads as it renders (`get_driver().cookie_get(..)`, f. ex. a setting of the user) reads as empty
+during SSR unless the server passes it to the render (`MountConfigBuilder::ssr_cookie`,
+`--ssr-cookie`), and then the page changes when the app takes it over; the server warns of such a
+read in its log.
 
 ## Routing
 

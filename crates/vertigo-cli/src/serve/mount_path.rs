@@ -69,6 +69,10 @@ impl MountConfigBuilder {
     ///
     /// Only for a cookie the browser shows the app too: not `HttpOnly`. The `Cookie` header doesn't
     /// tell which are, and the server would render what the browser can't.
+    ///
+    /// When the app reads a cookie not named here while the server renders the page, and the
+    /// request has it with a value, the server warns in its log, once for each cookie: the page
+    /// rendered without it changes when the app takes it over in the browser.
     pub fn ssr_cookie(mut self, name: impl Into<String>) -> Self {
         self.ssr_cookies.push(name.into());
         self

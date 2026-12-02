@@ -1,7 +1,7 @@
 //! The headers of a browser's request that change how the server renders a page, and what the
 //! app gets from them during SSR.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The headers of a browser's request that change how the server renders a page, for
 /// [`ServerState::request_with_headers`](super::ServerState::request_with_headers).
@@ -78,6 +78,22 @@ pub fn readable_cookies(header: &str, names: &[String]) -> HashMap<String, Strin
     cookies
 }
 
+/// The names of the cookies of a `Cookie` header that aren't in `names` but have a value as the
+/// driver reads them in the browser: the app gets them empty during SSR, and with their values in
+/// the browser, unless they are `HttpOnly`, which the header doesn't tell.
+pub fn withheld_cookies(header: &str, names: &[String]) -> HashSet<String> {
+    let all: Vec<String> = header
+        .split(';')
+        .filter_map(|cookie| cookie.trim().split_once('='))
+        .map(|(name, _)| name.to_string())
+        .collect();
+    readable_cookies(header, &all)
+        .into_iter()
+        .filter(|(name, value)| !value.is_empty() && !names.contains(name))
+        .map(|(name, _)| name)
+        .collect()
+}
+
 /// What of a `Cookie` header goes out with the SSR fetches to the server's own origin: the cookies
 /// named in `names` as they came, or the whole header when no names are given. `None` when nothing
 /// is left.
@@ -122,7 +138,7 @@ fn decode_uri_component(value: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{accept_languages, forwarded_cookies, readable_cookies};
+    use super::{accept_languages, forwarded_cookies, readable_cookies, withheld_cookies};
 
     #[test]
     fn all_cookies_go_out_when_none_are_named() {
@@ -206,5 +222,17 @@ mod tests {
         assert!(!cookies.contains_key("bad") && !cookies.contains_key("eq"));
         assert_eq!(cookies["twice"], "first");
         assert_eq!(cookies["plus"], "a+b");
+    }
+
+    #[test]
+    fn withheld_are_the_cookies_with_a_value_not_named() {
+        let withheld = withheld_cookies(
+            "lang=en; side=420; empty=; bad=%E0%A4%A; eq=a=b; theme=dark",
+            &names(&["lang", "theme"]),
+        );
+
+        // Empty, or what `Cookies.get` skips, the browser gives the app empty too.
+        assert_eq!(withheld.len(), 1);
+        assert!(withheld.contains("side"));
     }
 }
