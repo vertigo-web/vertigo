@@ -113,6 +113,27 @@ fn test_pseudo_element() {
 }
 
 #[test]
+fn test_pseudo_element_with_characters_outside_ascii() {
+    let css = "
+    width: 40px;
+
+    ::after { content: '✓ żółć'; };
+    ";
+
+    let next_id = NextId::new();
+
+    let (_, selectors) = transform_css(css, &next_id);
+
+    assert_eq!(
+        selectors,
+        vec!(
+            (".autocss_1::after".into(), "content: '✓ żółć';".into()),
+            (".autocss_1".into(), "width: 40px".into())
+        )
+    );
+}
+
+#[test]
 fn test_selector_list() {
     let css = "
     :hover, :focus {

@@ -35,6 +35,11 @@
 * A request the server-side rendering got no response to - f. ex. a timeout of a busy server -
   stays out of the page's fetch cache, so the browser fetches it itself after hydration. Before,
   the browser took the error from the page and showed it till the page was reloaded.
+* A nested rule set of `css!` with a character outside ASCII - f. ex. `::after { content: '✓'; };`
+  or a selector `[title='żółć'] { ... }` - is cut at its brackets. Before, they were found by the
+  number of a character and the rule set cut at that many bytes, so it lost its end, the console
+  said "Unexpected input after pseudo-selector rule set" and the rules could break, or the cut
+  fell inside a character and the app panicked.
 * vertigo-testing: with `E2E_HEADLESS=0` on a screen scaled up the window didn't fit it, so the
   page was smaller than headless and cut off: screenshots of an element in part out of view
   were clipped, and the pointer aimed at its middle went elsewhere. Chrome now gets

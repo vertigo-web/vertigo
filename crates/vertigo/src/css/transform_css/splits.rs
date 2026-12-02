@@ -134,34 +134,20 @@ pub fn css_row_split_to_pair(row: &str) -> Option<(&str, String)> {
     Some((key, attr))
 }
 
+// Splits a line at its first opening and its last closing bracket
+//
+// ":hover { color: red; } x" -> (":hover", "color: red;", "x")
+//
 pub fn find_brackets(line: &str) -> Option<(&str, &str, &str)> {
-    let mut start: Option<usize> = None;
-    let mut end: Option<usize> = None;
+    // Offsets in bytes, as the line is cut by them: a character outside ASCII takes more than one,
+    // f. ex. in `::after { content: '✓'; }`
+    let start = line.find('{')?;
+    let end = line.rfind('}')?;
 
-    let chars: Vec<char> = line.chars().collect();
-
-    for (index, char) in chars.iter().enumerate() {
-        if *char == '{' {
-            start = Some(index);
-            break;
-        }
-    }
-
-    for (index, char) in chars.iter().enumerate().rev() {
-        if *char == '}' {
-            end = Some(index);
-            break;
-        }
-    }
-
-    if let (Some(start), Some(end)) = (start, end) {
-        let start_word = &line[0..start];
-        let central_word = &line[start + 1..end];
-        let end_word = &line[end + 1..];
-        return Some((start_word.trim(), central_word.trim(), end_word.trim()));
-    }
-
-    None
+    let start_word = &line[0..start];
+    let central_word = &line[start + 1..end];
+    let end_word = &line[end + 1..];
+    Some((start_word.trim(), central_word.trim(), end_word.trim()))
 }
 
 #[cfg(test)]
@@ -396,6 +382,20 @@ mod tests {
         assert_eq!(
             find_brackets(css),
             Some(("@media screen", "color: white", ""))
+        );
+    }
+
+    #[test]
+    fn test_find_brackets_after_characters_outside_ascii() {
+        // Inside the brackets, before the closing one
+        let css = "::after { content: '✓'; }";
+        assert_eq!(find_brackets(css), Some(("::after", "content: '✓';", "")));
+
+        // Before the opening one, where cutting by the number of a character fell inside one
+        let css = "[title='żółć'] { color: red; } x";
+        assert_eq!(
+            find_brackets(css),
+            Some(("[title='żółć']", "color: red;", "x"))
         );
     }
 
