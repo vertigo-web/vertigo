@@ -65,7 +65,6 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
-use fantoccini::{Client, ClientBuilder};
 use fantoccini_tests::{Ctx, TestResult};
 use tokio::sync::oneshot;
 use vertigo_bench_report::{Artifact, Meta, Metric, Row, Run, Suite, now_unix};
@@ -74,6 +73,7 @@ use vertigo_cli::{
     serve::{self, ServeOptsInner},
 };
 use vertigo_test_hydration_bench::{SENTINEL_ID, route::Route};
+use vertigo_testing::thirtyfour::{DesiredCapabilities, WebDriver};
 
 const SUITE: Suite = Suite {
     kind: "vertigo-hydration-bench",
@@ -273,16 +273,15 @@ async fn hydration_bench() -> TestResult {
     }
     tokio::time::sleep(Duration::from_secs(2)).await;
 
-    let client = ClientBuilder::native()
-        .connect("http://localhost:9515")
+    let client = WebDriver::new("http://localhost:9515", DesiredCapabilities::chrome())
         .await
         .ctx("failed to connect to WebDriver - is chromedriver running on :9515?")?;
 
     let user_agent = client
-        .execute("return window.navigator.userAgent;", vec![])
+        .execute("return window.navigator.userAgent;", Vec::new())
         .await
         .ok()
-        .and_then(|value| value.as_str().map(ToString::to_string))
+        .and_then(|ret| ret.json().as_str().map(ToString::to_string))
         .unwrap_or_default();
 
     let targets = targets();
@@ -306,7 +305,7 @@ async fn hydration_bench() -> TestResult {
         }
     }
 
-    client.close().await.ctx("closing the browser failed")?;
+    client.quit().await.ctx("closing the browser failed")?;
     for stopper in stoppers {
         stopper.send(1).ok();
     }
@@ -485,20 +484,21 @@ const DONE_SCRIPT: &str = r#"
     return !!window.__vertigo_hydration;
 "#;
 
-async fn load_once(client: &Client, server: &Server, route: &str) -> TestResult<Sample> {
+async fn load_once(client: &WebDriver, server: &Server, route: &str) -> TestResult<Sample> {
     let url = server.url(route);
 
     client
-        .goto(&url)
+        .goto(url.as_str())
         .await
         .ctx(format!("navigating to {url} failed"))?;
 
     wait_until_done(client, server, &url).await?;
 
-    let raw = client
+    let read = client
         .execute(READ_SCRIPT, vec![serde_json::json!(SENTINEL_ID)])
         .await
         .ctx(format!("reading the page state of {url} failed"))?;
+    let raw = read.json();
 
     let number = |value: Option<&serde_json::Value>| -> Option<f64> {
         match value? {
@@ -574,8 +574,8 @@ async fn load_once(client: &Client, server: &Server, route: &str) -> TestResult<
     Ok(sample)
 }
 
-/// `Client::wait` has no "until this script is true" form, so poll.
-async fn wait_until_done(client: &Client, server: &Server, url: &str) -> TestResult {
+/// A WebDriver query waits for an element, not for a script to return true, so poll.
+async fn wait_until_done(client: &WebDriver, server: &Server, url: &str) -> TestResult {
     let deadline = std::time::Instant::now() + LOAD_TIMEOUT;
     let probed = serde_json::json!(server.has_probe());
 
@@ -585,7 +585,7 @@ async fn wait_until_done(client: &Client, server: &Server, url: &str) -> TestRes
             .await
             .ctx(format!("polling {url} failed"))?;
 
-        if done.as_bool().unwrap_or(false) {
+        if done.json().as_bool().unwrap_or(false) {
             return Ok(());
         }
 

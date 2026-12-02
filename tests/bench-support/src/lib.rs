@@ -3,7 +3,7 @@
 //! Two apps use this: `tests/reactive-bench` (the reactive graph, measured with the DOM
 //! deliberately out of the picture) and `tests/dom-bench` (real rendering and DOM
 //! operations). They share the clock, the batching loop and - crucially - the report line
-//! format, which the fantoccini side parses. Duplicating that format is how the two suites
+//! format, which the side driving the browser parses. Duplicating that format is how the two suites
 //! would quietly drift apart.
 //!
 //! The DOM-specific measurements ([`counts`], and the node census) are opt-in through

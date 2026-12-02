@@ -10,7 +10,6 @@ name = "fantoccini_tests"
 path = "lib.rs"
 
 [dev-dependencies]
-fantoccini = "0.22"
 # The table, the JSON file and the baseline comparison, shared by all the benchmark suites so
 # that a run of one is readable and comparable the same way as a run of any other.
 vertigo-bench-report = { path = "bench-report" }
@@ -24,8 +23,8 @@ vertigo-test-ssr-bench = { path = "ssr-bench" }
 vertigo-test-hydration-bench = { path = "hydration-bench" }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }
-# The thirtyfour harness the `basic` and `demo` suites run on. The benchmark suites are still
-# on fantoccini.
+# The thirtyfour harness the `basic` and `demo` suites run on. The benchmark suites take only
+# its re-exported thirtyfour, for a session on the WebDriver at :9515.
 vertigo-testing = { path = "../crates/vertigo-testing" }
 
 [[test]]

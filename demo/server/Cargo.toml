@@ -4,8 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-# Without `http2`, like vertigo-cli (h2 0.3, RUSTSEC-2026-0258)
-actix-web = { version = "4", default-features = false, features = ["macros", "compress-brotli", "compress-gzip", "compress-zstd", "cookies", "unicode", "compat", "ws"] }
+# Without `http2` and `cookies`, like vertigo-cli (h2 0.3, RUSTSEC-2026-0258; cookie 0.16,
+# RUSTSEC-2026-0594)
+actix-web = { version = "4", default-features = false, features = ["macros", "compress-brotli", "compress-gzip", "compress-zstd", "unicode", "compat", "ws"] }
 actix-ws = "0.4"
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }

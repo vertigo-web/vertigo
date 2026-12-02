@@ -8,6 +8,7 @@ edition = "2024"
 [dependencies]
 # The default features without `http2` (HTTP/2 on h2 0.3, RUSTSEC-2026-0258). Behind a proxy
 # the app speaks HTTP/1.1 to it anyway; serving HTTP/2 directly, add "http2" to the list.
-actix-web = { version = "4", default-features = false, features = ["macros", "compress-brotli", "compress-gzip", "compress-zstd", "cookies", "unicode", "compat", "ws"] }
+# Nor `cookies` (cookie 0.16, RUSTSEC-2026-0594): add "cookies" to use `actix_web::cookie`.
+actix-web = { version = "4", default-features = false, features = ["macros", "compress-brotli", "compress-gzip", "compress-zstd", "unicode", "compat", "ws"] }
 vertigo = "0.15"
 vertigo-cli = "0.15"
