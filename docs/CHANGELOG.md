@@ -41,6 +41,16 @@
 
 ### Fixed
 
+* A task started with `spawn` no longer runs a second or more late in a background tab. `spawn`
+  started the task, and resumed it each time it was woken, with `setTimeout(0)`, which a browser
+  delays in a background tab, so f. ex. a task waiting for the end of a sound reacted that late.
+  It now uses a message sent through a `MessageChannel`, which the browser doesn't delay.
+  Otherwise nothing changes: the task still runs after the browser has fully handled the event,
+  its default action included.
+* When its `bearer_auth` token changes, a `LazyCache` drops the old response right away, also in
+  a background tab, not a second or more later.
+* The driver forgets a timer once it is cleared. Before, it kept every timer in memory until the
+  page was closed.
 * WebGL and WebGPU take an image of the page's own origin without CORS, as a canvas does, so the
   browser gives a texture the image it has for canvases or loaded with `Driver::preload_image`.
   Before, a texture fetched it once more: on a slow link it waited behind the other images, and

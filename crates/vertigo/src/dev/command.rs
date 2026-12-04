@@ -319,6 +319,11 @@ pub enum AudioOp {
 pub enum TimerKind {
     Timeout,
     Interval,
+    /// Once, with the duration 0, as soon as the browser is done with what it does now - an
+    /// event, with its default action - as with a timeout of 0, but also in a background tab,
+    /// where the browser runs a timeout a second or more late. It is a message the page sends
+    /// itself (`MessageChannel`), which the browser doesn't hold back there.
+    Immediate,
 }
 
 pub mod browser_response {

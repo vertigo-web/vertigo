@@ -4,50 +4,73 @@ import { ExportType } from "../../wasm_module";
 
 type TimerResourceId = ReturnType<typeof setTimeout>;
 
-interface TimerId {
-    kind: 'Interval' | 'Timeout',
-    timerId: TimerResourceId,
-}
+export type TimerKind = 'Interval' | 'Timeout' | 'Immediate';
+
+type TimerId =
+    | {
+        kind: 'Interval' | 'Timeout',
+        timerId: TimerResourceId,
+    }
+    | {
+        kind: 'Immediate',
+    };
 
 export class Interval {
     private readonly getWasm: () => ModuleControllerType<ExportType>;
     private readonly data: Map<CallbackId, TimerId>;
+    /// Where an `Immediate` goes, as a message the page sends itself. The browser takes it up as
+    /// soon as it is done with what it does now - an event, with its default action - as it would
+    /// a timeout of 0, but also in a background tab, where it runs a timeout a second or more late.
+    /// Each in a task of its own, so between two the page takes input and draws.
+    private readonly immediates: MessagePort;
 
     constructor(getWasm: () => ModuleControllerType<ExportType>) {
         this.getWasm = getWasm;
         this.data = new Map();
+
+        const channel = new MessageChannel();
+        channel.port1.onmessage = (event: MessageEvent<CallbackId>) => {
+            // One cleared before it comes doesn't
+            if (this.data.has(event.data)) {
+                this.timerCall(event.data);
+            }
+        };
+        this.immediates = channel.port2;
     }
 
-    timerSet = (callback: CallbackId, duration: number, kind: 'Interval' | 'Timeout') => {
+    private timerCall = (callback: CallbackId) => {
+        this.getWasm().wasmCommand({
+            'TimerCall': {
+                callback,
+            },
+        });
+    }
+
+    timerSet = (callback: CallbackId, duration: number, kind: TimerKind) => {
+        const call = () => {
+            this.timerCall(callback);
+        };
+
         switch (kind) {
             case 'Interval': {
-                const timerId = setInterval(() => {
-                    this.getWasm().wasmCommand({
-                        'TimerCall': {
-                            callback,
-                        },
-                    })
-                }, duration);
-
                 this.data.set(callback, {
-                    kind: 'Interval',
-                    timerId,
+                    kind,
+                    timerId: setInterval(call, duration),
                 });
                 break;
             }
             case 'Timeout': {
-                const timerId = setTimeout(() => {
-                    this.getWasm().wasmCommand({
-                        'TimerCall': {
-                            callback,
-                        },
-                    })
-                }, duration);
-
                 this.data.set(callback, {
-                    kind: 'Timeout',
-                    timerId,
+                    kind,
+                    timerId: setTimeout(call, duration),
                 });
+                break;
+            }
+            case 'Immediate': {
+                this.data.set(callback, {
+                    kind,
+                });
+                this.immediates.postMessage(callback);
                 break;
             }
         }
@@ -60,6 +83,9 @@ export class Interval {
             throw Error('panic');
         }
 
+        // or each timer ever set would stay here
+        this.data.delete(callback);
+
         switch (timerResource.kind) {
             case 'Interval': {
                 clearInterval(timerResource.timerId);
@@ -67,6 +93,10 @@ export class Interval {
             }
             case 'Timeout': {
                 clearTimeout(timerResource.timerId);
+                break;
+            }
+            case 'Immediate': {
+                // Its message finds it gone
                 break;
             }
         }

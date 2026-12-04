@@ -58,10 +58,6 @@ impl ApiTimers {
         })
     }
 
-    pub fn timeout<F: Fn() + 'static>(&self, duration: u32, callback: F) -> DropResource {
-        self.set(duration, callback, TimerKind::Timeout)
-    }
-
     pub fn interval<F: Fn() + 'static>(&self, duration: u32, callback: F) -> DropResource {
         self.set(duration, callback, TimerKind::Interval)
     }
@@ -71,6 +67,17 @@ impl ApiTimers {
     }
 
     pub fn set_timeout_and_detach<F: Fn() + 'static>(&self, duration: u32, callback: F) {
+        self.set_and_detach(duration, TimerKind::Timeout, callback);
+    }
+
+    /// Runs `callback` once, as soon as the browser is done with what it does now - an event,
+    /// with its default action - as a timeout of 0 does, but also in a background tab, where
+    /// the browser runs a timeout a second or more late.
+    pub fn set_immediate_and_detach<F: Fn() + 'static>(&self, callback: F) {
+        self.set_and_detach(0, TimerKind::Immediate, callback);
+    }
+
+    fn set_and_detach<F: Fn() + 'static>(&self, duration: u32, kind: TimerKind, callback: F) {
         let drop_box: Rc<ValueMut<Option<DropResource>>> = Rc::new(ValueMut::new(None));
 
         let callback_with_drop = {
@@ -82,7 +89,7 @@ impl ApiTimers {
             }
         };
 
-        let drop = self.timeout(duration, callback_with_drop);
+        let drop = self.set(duration, callback_with_drop, kind);
         drop_box.set(Some(drop));
     }
 }
