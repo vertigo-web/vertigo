@@ -5,6 +5,11 @@
 
 ### Added
 
+* `hook_scroll` on elements: the page scrolled, with a `ScrollEvent` as `on_scroll` gets for an
+  element - where the page is scrolled to, how big it is and how much of it the window shows -
+  f. ex. for a button back to the top shown once the page is scrolled, or a bar of how much of it
+  has been read. A page scrolled when the hook starts, back where it was after a reload, tells
+  where it is right after.
 * `Driver::load_image`: loads an image as `preload_image` does, and tells what became of it -
   `ImageLoad::Loaded` with its size, or `Failed` - f. ex. for a page that keeps a map under
   "Loading..." until the images its drawings ask for are in, so that it isn't seen drawn without

@@ -1655,6 +1655,13 @@ pub async fn js_api_access(ctx: &Ctx) -> Result<()> {
     ctx.wait_for_text("Input with ref:").await?;
     wait_for_count(ctx, "ol li", 200).await?;
 
+    // `hook_scroll` tells where the page is scrolled to - the 200 items make it long enough
+    ctx.wait_for_text("Page scrolled: 0 px").await?;
+    ctx.js("window.scrollTo(0, 1500)").await?;
+    ctx.wait_for_text("Page scrolled: 1500 px").await?;
+    ctx.js("window.scrollTo(0, 0)").await?;
+    ctx.wait_for_text("Page scrolled: 0 px").await?;
+
     // The two "Focus" buttons - one reaching an element by id, one through a `NodeRef` - are
     // done one at a time and checked immediately. They cannot go in the sweep: clicking a
     // button focuses the button, so whatever the sweep pressed last would be the answer.

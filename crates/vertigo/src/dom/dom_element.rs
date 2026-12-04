@@ -354,6 +354,34 @@ impl DomElement {
         self.on_state("hook_visibility", on_hook_visibility)
     }
 
+    /// The page scrolled - see [`ScrollEvent`], here of the whole page: where it's scrolled to,
+    /// how big it is and how much of it the window shows. Like `hook_key_down`, it listens on the
+    /// document. A page scrolled when the hook starts - back where it was after a reload, or by
+    /// the visitor before the app started - tells where it is right after, as no scroll would
+    /// until the next one.
+    ///
+    /// ```rust
+    /// use vertigo::{ScrollEvent, Value, bind, dom};
+    ///
+    /// // How much of the page its reader has scrolled through
+    /// let read = Value::new(0.0);
+    /// let on_scroll = bind!(read, |page: ScrollEvent| {
+    ///     let scrollable = page.scroll_height - page.client_height;
+    ///     read.set(if scrollable > 0.0 { page.scroll_top / scrollable } else { 1.0 });
+    /// });
+    ///
+    /// dom! {
+    ///     <p hook_scroll={on_scroll}>"Read: " {read.map(|read| format!("{:.0}%", read * 100.0))}</p>
+    /// };
+    /// ```
+    pub fn hook_scroll(self, on_hook_scroll: impl Into<Callback1<ScrollEvent, ()>>) -> Self {
+        self.hook_scroll_rc(Rc::new(on_hook_scroll.into()))
+    }
+
+    pub fn hook_scroll_rc(self, on_hook_scroll: Rc<Callback1<ScrollEvent, ()>>) -> Self {
+        self.on_scroll_event("hook_scroll", on_hook_scroll)
+    }
+
     /// The pointer locked to this element (`true`) or let go (`false`): by
     /// [`DomElementRef::request_pointer_lock`], by [`Driver::exit_pointer_lock`], by the browser
     /// on Esc, or locked to another element. A game opens its menu when it's let go, as the page
@@ -1016,12 +1044,21 @@ impl DomElement {
     }
 
     pub fn on_scroll_rc(self, on_scroll: Rc<Callback1<ScrollEvent, ()>>) -> Self {
-        let on_scroll = self.install_callback1(on_scroll);
+        self.on_scroll_event("scroll", on_scroll)
+    }
 
-        self.add_event_listener("scroll", move |data| {
+    /// The listener of `event_name` for a scroll, of the element or of the page.
+    fn on_scroll_event(
+        self,
+        event_name: &'static str,
+        callback: Rc<Callback1<ScrollEvent, ()>>,
+    ) -> Self {
+        let callback = self.install_callback1(callback);
+
+        self.add_event_listener(event_name, move |data| {
             match ScrollEvent::from_driver(data) {
-                Ok(event) => on_scroll(event),
-                Err(error) => log::error!("on_scroll -> params decode error -> {error}"),
+                Ok(event) => callback(event),
+                Err(error) => log::error!("{event_name} -> params decode error -> {error}"),
             }
 
             JsJson::Null

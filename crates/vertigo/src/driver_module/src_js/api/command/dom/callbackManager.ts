@@ -425,6 +425,14 @@ const visibility: Handler = (_event, send) => {
     send(document.visibilityState === 'visible');
 };
 
+/// What scrolls the page: `<html>`, or `<body>` of a page in quirks mode.
+const pageScroller = (): Element => document.scrollingElement ?? document.documentElement;
+
+/// The page scrolled: where it is scrolled to, how big it is and how much of it the window shows.
+const pageScroll: Handler = (_event, send) => {
+    scrollOf(pageScroller(), send);
+};
+
 /// Whether the element holds what the document gives one element at a time - the locked pointer,
 /// the whole screen - told when that changes for it.
 const holding = (holder: () => Element | null) => (element: Element): Handler => {
@@ -459,6 +467,7 @@ const HOOKS: Record<string, Hook> = {
     hook_pointerdown_outside: onDocument('pointerdown', outside),
     hook_window_focus: { target: 'window', events: ['focus', 'blur'], handlerOf: () => windowFocus },
     hook_visibility: onDocument('visibilitychange', () => visibility),
+    hook_scroll: onDocument('scroll', () => pageScroll),
     hook_pointerlock: onDocument('pointerlockchange', holding(() => document.pointerLockElement)),
     hook_fullscreen: onDocument('fullscreenchange', holding(() => document.fullscreenElement)),
 };
@@ -575,6 +584,19 @@ export class CallbackManager {
             this.callbacks.set(callback_id, listener);
             const target = hookTarget(hook);
             hook.events.forEach((name) => target.addEventListener(name, listener, false));
+
+            // The page may be scrolled when the hook starts - back where it was after a reload,
+            // or by the visitor before the app started - and no scroll will tell of it. That goes
+            // after the batch, which wasm is still in the middle of sending, unless the hook is
+            // gone by then.
+            if (event_name === 'hook_scroll') {
+                queueMicrotask(() => {
+                    const page = pageScroller();
+                    if (this.callbacks.get(callback_id) === listener && (page.scrollTop !== 0 || page.scrollLeft !== 0)) {
+                        scrollOf(page, send);
+                    }
+                });
+            }
             return;
         }
 

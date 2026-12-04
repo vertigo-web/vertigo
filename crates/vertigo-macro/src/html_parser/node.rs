@@ -214,6 +214,7 @@ fn push_attribute(
         | "hook_key_up"
         | "hook_window_focus"
         | "hook_visibility"
+        | "hook_scroll"
         | "hook_pointer_lock"
         | "hook_fullscreen"
         | "hook_pointer_move"
@@ -451,6 +452,7 @@ mod tests {
             "hook_key_up",
             "hook_window_focus",
             "hook_visibility",
+            "hook_scroll",
             "hook_pointer_lock",
             "hook_fullscreen",
             "hook_pointer_move",

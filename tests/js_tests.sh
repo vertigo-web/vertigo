@@ -60,8 +60,9 @@ echo "OK: wasm_run.js is ${SIZE} B, within the ${BUDGET} B budget"
 # 43.9 KB to 44.4 KB, and giving the focus back (`Driver::remember_focus`) to 45.1 KB, all of it
 # in `wasm_run.js` then. Without the bootstrap it is 44.1 KB, and with what loads the chunk of
 # `vertigo::image` and waits for it 44.8 KB. Telling who waits for an image loaded beforehand
-# (`Driver::load_image`), also while the chunk of canvases loads, took it to 45.1 KB.
-RUNTIME_BUDGET=45400
+# (`Driver::load_image`), also while the chunk of canvases loads, took it to 45.1 KB. Telling
+# where the page is scrolled to (`hook_scroll`), also right after the hook starts, to 45.6 KB.
+RUNTIME_BUDGET=45650
 
 # Each other chunk, which an app downloads once it needs what the chunk does. The biggest is the
 # one of WebGL and WebGPU together (`gpu.ts`), which share the code sizing canvases. WebGPU's
