@@ -7,8 +7,9 @@ use crate::{JsJson, dev::JsJsonListDecoder};
 /// The element's own content scrolled, however it happened: with the wheel, a finger, the scroll
 /// bar, the keyboard, the caret moving in a `<textarea>`, or the page setting it. The scroll of
 /// a child doesn't come, as the browser passes a scroll on to no parent, and neither does the
-/// scroll of the page: that's the document scrolling, not `<html>` or `<body>`. The browser fires
-/// it at most once a frame.
+/// scroll of the page: that's the document scrolling, not `<html>` or `<body>`. That one
+/// [`hook_scroll`](crate::DomElement::hook_scroll) tells, with the page as the content and the
+/// window as its visible part. The browser fires it at most once a frame.
 ///
 /// An element of a page rendered on the server, scrolled before the app started, tells where it
 /// is right after the app starts, as no scroll would until the next one.

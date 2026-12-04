@@ -277,6 +277,28 @@ async fn anchor_href(ctx: &Ctx, text: &str) -> Result<Option<String>> {
     bail!("no anchor reading {text:?}")
 }
 
+/// Load `/js-api-access` for real, scroll it down and reload it: the browser puts the page back
+/// where it was, maybe before the app has started, when no scroll will tell of it any more -
+/// `hook_scroll` has to say where the page is right after it starts.
+pub async fn page_scroll_after_reload(ctx: &Ctx) -> Result<()> {
+    println!("  -> hook_scroll after a reload");
+
+    ctx.open("/js-api-access")
+        .await
+        .context("loading /js-api-access failed")?;
+    ctx.wait_for_text("Page scrolled: 0 px").await?;
+    ctx.js("window.scrollTo(0, 1500)").await?;
+    ctx.wait_for_text("Page scrolled: 1500 px").await?;
+
+    ctx.reload().await?;
+    ctx.wait_for(
+        "the browser to put the page back where it was",
+        async || Ok((ctx.scroll_y().await? == 1500.0).then_some(())),
+    )
+    .await?;
+    ctx.wait_for_text("Page scrolled: 1500 px").await
+}
+
 /// Load `/fetch` as a real page load and require that the browser did not re-fetch.
 ///
 /// `/fetch` is the right route for this: it fetches during SSR against an absolute URL, so the

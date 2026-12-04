@@ -1,4 +1,4 @@
-use vertigo::{Css, JsJson, Value, bind, component, css, dom, js};
+use vertigo::{Css, JsJson, ScrollEvent, Value, bind, component, css, dom, js};
 
 mod clipboard;
 use clipboard::Clipboard;
@@ -37,6 +37,10 @@ pub fn JsApiAccess() {
         };
     };
 
+    // Where the page is scrolled to, also right after a reload has put it back there
+    let scrolled = Value::new(0.0);
+    let on_page_scroll = bind!(scrolled, |page: ScrollEvent| scrolled.set(page.scroll_top));
+
     let ask = bind!(state.answer, |_| {
         let js_answer = js! { window.prompt("How are you?") };
         if let JsJson::String(js_answer) = js_answer {
@@ -56,6 +60,7 @@ pub fn JsApiAccess() {
                 <button on_click={|_| { js! { window.alert(js! { document.URL }) }; }}>"URL"</button>
                 <button on_click={|_| { js! { window.alert(js! { document.referrer }) }; }}>"Referrer"</button>
             </p>
+            <p hook_scroll={on_page_scroll}>"Page scrolled: " {scrolled} " px"</p>
             <p>
                 <button on_click={ask}>"Ask"</button>
                 " Answer: " {state.answer}

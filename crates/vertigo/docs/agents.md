@@ -92,6 +92,9 @@ take an [`AttrGroup`](crate::AttrGroup) prop.
   - `on_key_down`, `on_key_up` - a [`KeyboardEvent`](crate::KeyboardEvent). Return `true` when you
     handled the key, to stop its default action. `hook_key_down` and `hook_key_up` hear the keys
     anywhere on the page.
+  - `on_scroll` - a [`ScrollEvent`](crate::ScrollEvent): where the element's content is scrolled to.
+    `hook_scroll` gets it for the page, f. ex. to show a button back to the top once it's
+    scrolled.
 
   Find all of them as the `on_*` methods of [`DomElement`](crate::DomElement).
 - Styles: `css={...}` with a [`css!`](crate::css) value, or tailwind with `tw="flex gap-2"`.

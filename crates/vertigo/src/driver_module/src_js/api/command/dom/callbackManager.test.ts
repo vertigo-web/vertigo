@@ -1,6 +1,7 @@
 // The click, wheel and pointer handlers: what a `ClickEvent`, `WheelEvent` or `PointerEvent`
 // reply does to the browser's own handling of the event, and what the handlers tell wasm. And
-// `scroll`, which tells wasm where an element is scrolled to, `resize`, which tells it how big
+// `scroll`, which tells wasm where an element is scrolled to, `hook_scroll`, which tells it
+// where the page is scrolled to, `resize`, which tells it how big
 // an element is, `change_checked`, which tells it whether a box is checked, `change_file`, which
 // sends it the files picked into an input, `media`, which tells it what a video or an audio
 // does, and `message`, which passes on the messages from the page in a frame.
@@ -662,6 +663,50 @@ async function testScrollFromTheServer() {
     );
 }
 
+async function testPageScroll() {
+    console.log("\n--- Test scroll 4: hook_scroll, the scroll of the page ---");
+    const doc = Object.assign(new MockNode(), { scrollingElement: scrolledElement(0, 0) });
+    (globalThis as any).document = doc;
+    const element = new MockElement();
+    const nodes = { getNode: () => element } as unknown as MapNodes;
+    const sent: unknown[] = [];
+    const wasm = {
+        wasmCommand: (command: any) => sent.push([command.CallbackCall.callback_id, command.CallbackCall.value]),
+    };
+    const manager = new CallbackManager(() => wasm as any);
+
+    manager.add(nodes, 1, 'hook_scroll', 90);
+    assert(
+        JSON.stringify(doc.added) === JSON.stringify([['scroll', false]]),
+        "it listens to the scroll of the page on the document",
+    );
+    await Promise.resolve();
+    assert(sent.length === 0, "a page at the top has nothing to tell when the hook starts");
+
+    doc.scrollingElement = scrolledElement(120.5, 0);
+    doc.listeners[0]?.({} as Event);
+    assert(
+        JSON.stringify(sent) === JSON.stringify([[90, [120.5, 0, 400, 900, 385, 300]]]),
+        `wasm is told where the page is scrolled to, how big it is and how much the window shows: ${JSON.stringify(sent)}`,
+    );
+    manager.remove(nodes, 1, 'hook_scroll', 90);
+    assert(JSON.stringify(doc.removed) === JSON.stringify(['scroll']), "and it comes off the document");
+
+    sent.length = 0;
+    manager.add(nodes, 1, 'hook_scroll', 91);
+    manager.add(nodes, 2, 'hook_scroll', 92);
+    manager.remove(nodes, 2, 'hook_scroll', 92);
+    assert(sent.length === 0, "a scrolled page is not told in the middle of the batch");
+    await Promise.resolve();
+    assert(
+        JSON.stringify(sent) === JSON.stringify([[91, [120.5, 0, 400, 900, 385, 300]]]),
+        `but right after it - and not to a hook gone by then: ${JSON.stringify(sent)}`,
+    );
+    manager.remove(nodes, 1, 'hook_scroll', 91);
+
+    delete (globalThis as any).document;
+}
+
 /// The browser's `ResizeObserver`, which tells of the elements it observes when told to.
 class MockResizeObserver {
     static all: MockResizeObserver[] = [];
@@ -1018,6 +1063,7 @@ testPointerHooks();
 testScrollPayload();
 testScrollListener();
 void testScrollFromTheServer();
+void testPageScroll();
 testResize();
 testChangeChecked();
 void testChangeFile();

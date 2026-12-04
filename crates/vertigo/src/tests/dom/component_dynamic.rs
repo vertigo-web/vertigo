@@ -206,6 +206,7 @@ fn test_on_events_grouping_and_spreading() {
             inner:hook_pointer_lock={|_| ()}
             inner:hook_pointer_move={|_| ()}
             inner:hook_pointer_up={|_| ()}
+            inner:hook_scroll={|_| ()}
             inner:hook_visibility={|_| ()}
             inner:hook_window_focus={|_| ()}
             inner:on_blur={|| ()}
@@ -241,7 +242,7 @@ fn test_on_events_grouping_and_spreading() {
 
     assert_eq!(
         el_str,
-        "<input name='world' v-component='Everything' blur=10 change=11 change_checked=12 click=13 drop=14 focus=15 focusin=16 focusout=17 hook_fullscreen=1 hook_keydown=2 hook_keyup=3 hook_pointercancel=4 hook_pointerlock=5 hook_pointermove=6 hook_pointerup=7 hook_visibility=8 hook_window_focus=9 input=18 keydown=19 keyup=20 load=21 media=22 message=23 mousedown=24 mouseenter=25 mouseleave=26 mouseup=27 pointercancel=28 pointerdown=29 pointermove=30 pointerup=31 resize=32 scroll=33 submit=34 wheel=35 />"
+        "<input name='world' v-component='Everything' blur=11 change=12 change_checked=13 click=14 drop=15 focus=16 focusin=17 focusout=18 hook_fullscreen=1 hook_keydown=2 hook_keyup=3 hook_pointercancel=4 hook_pointerlock=5 hook_pointermove=6 hook_pointerup=7 hook_scroll=8 hook_visibility=9 hook_window_focus=10 input=19 keydown=20 keyup=21 load=22 media=23 message=24 mousedown=25 mouseenter=26 mouseleave=27 mouseup=28 pointercancel=29 pointerdown=30 pointermove=31 pointerup=32 resize=33 scroll=34 submit=35 wheel=36 />"
     );
 }
 

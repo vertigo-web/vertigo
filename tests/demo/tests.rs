@@ -86,6 +86,10 @@ async fn demo(ctx: Ctx) -> Result<()> {
     // Last, because these are the only steps that load pages for real.
     step!("the SSR hydration check", ssr::hydration(&ctx));
     step!(
+        "the check that hook_scroll tells where a reload left the page",
+        ssr::page_scroll_after_reload(&ctx)
+    );
+    step!(
         "the SSR hydration coverage check",
         ssr::hydration_is_complete(&ctx)
     );
