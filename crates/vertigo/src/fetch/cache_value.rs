@@ -38,7 +38,10 @@ fn revalidate_on_new_token(
         }
 
         let value_write = value_write.clone();
-        api_timers().set_timeout_and_detach(0, move || {
+        // In line with the wakes of the tasks (see `spawn`), so it comes before the response
+        // fetched with the new token. As a timeout of 0, it would come after it in a background
+        // tab, where the browser runs a timeout a second or more late, and forget it.
+        api_timers().set_immediate_and_detach(move || {
             value_write.set(ApiResponse::Uninitialized);
         });
     });

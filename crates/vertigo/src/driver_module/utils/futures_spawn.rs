@@ -41,7 +41,11 @@ impl Task {
     fn wake_by_ref(this: &Rc<Self>) {
         let this_clone = this.clone();
 
-        api_timers().set_timeout_and_detach(0, move || {
+        // Once the browser is done with what woke it - an event, with its default action, and
+        // the DOM changes made there - and each time in a task of its own, so a task that wakes
+        // itself lets the page take input and draw in between. As a timeout of 0 would, but a
+        // background tab runs that one a second or more late, and the task would wait with it.
+        api_timers().set_immediate_and_detach(move || {
             this_clone.run();
         });
     }
@@ -88,5 +92,49 @@ impl Task {
                 *borrow = None;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use crate::{
+        dev::{CallbackId, FutureBox, command::TimerKind},
+        driver_module::api::api_timers,
+        struct_mut::ValueMut,
+    };
+
+    #[test]
+    fn spawn_runs_a_task_and_again_when_woken_as_an_immediate() {
+        let set: Rc<ValueMut<Vec<(u32, CallbackId, TimerKind)>>> = Rc::default();
+        api_timers().set_mock_handler({
+            let set = set.clone();
+            move |duration, callback, kind| set.change(|set| set.push((duration, callback, kind)))
+        });
+
+        // Not a timeout of 0, which a background tab runs a second or more late
+        let next = || match set.change(std::mem::take).as_slice() {
+            [(0, callback, TimerKind::Immediate)] => *callback,
+            other => panic!("expected one immediate, got {other:?}"),
+        };
+
+        let (wake, woken) = FutureBox::new();
+        let done = Rc::new(ValueMut::new(false));
+
+        crate::spawn({
+            let done = done.clone();
+            async move {
+                woken.await;
+                done.set(true);
+            }
+        });
+
+        api_timers().callback_timeout(next());
+        assert!(!done.get());
+
+        wake.publish(());
+        api_timers().callback_timeout(next());
+        assert!(done.get());
     }
 }

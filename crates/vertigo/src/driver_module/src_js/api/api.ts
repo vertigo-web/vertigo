@@ -7,6 +7,7 @@ import { fetchCacheGet } from "./command/fetchCacheGet";
 import { fetchExec, FetchRequestType } from "./command/fetchExec";
 import { CallbackId } from "./types";
 import { Interval } from "./command/interval";
+import type { TimerKind } from "./command/interval";
 import { AnimationFrames } from "./command/animationFrames";
 import { AppLocation } from './location/AppLocation';
 import { Cookies } from "./command/cookies";
@@ -66,7 +67,7 @@ type ExecType
         TimerSet: {
             callback: CallbackId,
             duration: number,
-            kind: 'Interval' | 'Timeout',
+            kind: TimerKind,
         }
     }
     | {
