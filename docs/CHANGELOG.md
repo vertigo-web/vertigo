@@ -29,6 +29,10 @@
   doesn't get cookie 0.16 (RUSTSEC-2026-0594, fixed only in 0.18, which actix-web 4 can't take).
   vertigo-cli reads the request's cookies from its header as before. An app using
   `actix_web::cookie` or `HttpRequest::cookie` turns on `cookies` in its own actix-web.
+* vertigo-cli: SSR fetches and the proxy use the `aws-lc-rs` provider of rustls, its default,
+  with post-quantum key exchange, where it was `ring`, which has none and which rustls 0.23.48
+  deprecates. It builds the AWS-LC library, in C, unless the app has it already, as one using
+  reqwest with rustls does. An app keeps its own provider by installing it first, as before.
 
 ### Fixed
 
