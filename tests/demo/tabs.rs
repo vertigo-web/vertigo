@@ -1408,6 +1408,14 @@ pub async fn game_input(ctx: &Ctx) -> Result<()> {
     })
     .await?;
 
+    // Chrome locks the pointer only for a window with the system focus, and the emulated one
+    // isn't it: with E2E_HEADLESS=0 the window may have opened behind another, and the lock
+    // fails with `WrongDocumentError`. Headless, the window always has it.
+    ctx.driver
+        .cdp()
+        .send_raw("Page.bringToFront", json!({}))
+        .await
+        .context("bringing the window to the front failed")?;
     area.click().await.context("clicking the box failed")?;
     ctx.wait_for_text("Pointer locked: true").await?;
     ctx.driver

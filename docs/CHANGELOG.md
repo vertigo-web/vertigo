@@ -1,82 +1,51 @@
 <!-- markdownlint-configure-file { "no-duplicate-heading": { "siblings_only": true } } -->
 
 <!-- markdownlint-disable-next-line first-line-h1 -->
-## Unreleased
+## 0.15.1 - 2026-12-06
 
 ### Added
 
-* `hook_scroll` on elements: the page scrolled, with a `ScrollEvent` as `on_scroll` gets for an
-  element - where the page is scrolled to, how big it is and how much of it the window shows -
-  f. ex. for a button back to the top shown once the page is scrolled, or a bar of how much of it
-  has been read. A page scrolled when the hook starts, back where it was after a reload, tells
-  where it is right after.
-* `Driver::load_image`: loads an image as `preload_image` does, and tells what became of it -
-  `ImageLoad::Loaded` with its size, or `Failed` - f. ex. for a page that keeps a map under
-  "Loading..." until the images its drawings ask for are in, so that it isn't seen drawn without
-  them first.
-* `ResponseBody::Text`: a response that isn't JSON - served as `text/plain`, or a body that
-  doesn't parse as JSON, f. ex. a Markdown file from `include_static!` - reaches the callback of
-  `lazy_cache` and `RequestResponse::into` as its text, where it was the error "Expected JSON
-  response, got text".
-* vertigo-cli: a warning in the log when the app reads during SSR a cookie the request has with a
-  value but the render may not read - one not named with `MountConfigBuilder::ssr_cookie` or
-  `--ssr-cookie` - once for each cookie as long as the server runs. The app gets it empty there and
-  with its value in the browser, so the page changes when the app takes it over, f. ex. the width
-  of a panel the user set jumps.
+* `hook_scroll` on elements: where the page is scrolled to, as a `ScrollEvent`, also right after
+  the hook starts.
+* `Driver::load_image`: loads an image as `preload_image` does and tells, as `ImageLoad`, when it
+  is in or failed.
+* `ResponseBody::Text`: a response that isn't JSON reaches the callback of `lazy_cache` and
+  `RequestResponse::into` as its text, where it was an error.
+* vertigo-cli: a warning in the log, once for each cookie, when the app reads during SSR a cookie
+  the request has but `MountConfigBuilder::ssr_cookie` or `--ssr-cookie` doesn't name.
 
 ### Changed
 
 * The callback of `RequestBuilder::lazy_cache`, `lazy_list_cache` and `RequestResponse::into`
-  gets the body of the response as `ResponseBody`, with `Json` and `Text`, and `RequestBody` is
-  the body of a request only. `body.into::<T>()` reads as before; a callback that names the type
-  `RequestBody` names `ResponseBody` now.
-* vertigo-cli and the fullstack template build actix-web and awc without `cookies`, so an app
-  doesn't get cookie 0.16 (RUSTSEC-2026-0594, fixed only in 0.18, which actix-web 4 can't take).
-  vertigo-cli reads the request's cookies from its header as before. An app using
-  `actix_web::cookie` or `HttpRequest::cookie` turns on `cookies` in its own actix-web.
-* vertigo-cli: SSR fetches and the proxy use the `aws-lc-rs` provider of rustls, its default,
-  with post-quantum key exchange, where it was `ring`, which has none and which rustls 0.23.48
-  deprecates. It builds the AWS-LC library, in C, unless the app has it already, as one using
-  reqwest with rustls does. An app keeps its own provider by installing it first, as before.
+  gets the body as `ResponseBody`, not `RequestBody`, and so does `FetchResult`.
+* vertigo-cli and the fullstack template build actix-web and awc without `cookies` (cookie 0.16,
+  RUSTSEC-2026-0594). An app using `actix_web::cookie` turns it on in its own actix-web.
+* vertigo-cli: SSR fetches and the proxy use rustls's `aws-lc-rs` provider, with post-quantum key
+  exchange, in place of the deprecated `ring`. It builds the AWS-LC library, in C.
 
 ### Fixed
 
-* A task started with `spawn` no longer runs a second or more late in a background tab. `spawn`
-  started the task, and resumed it each time it was woken, with `setTimeout(0)`, which a browser
-  delays in a background tab, so f. ex. a task waiting for the end of a sound reacted that late.
-  It now uses a message sent through a `MessageChannel`, which the browser doesn't delay.
-  Otherwise nothing changes: the task still runs after the browser has fully handled the event,
-  its default action included.
-* When its `bearer_auth` token changes, a `LazyCache` drops the old response right away, also in
-  a background tab, not a second or more later.
-* The driver forgets a timer once it is cleared. Before, it kept every timer in memory until the
-  page was closed.
-* WebGL and WebGPU take an image of the page's own origin without CORS, as a canvas does, so the
-  browser gives a texture the image it has for canvases or loaded with `Driver::preload_image`.
-  Before, a texture fetched it once more: on a slow link it waited behind the other images, and
-  with the cache off it downloaded it all again. An address of the page's own that redirects to
-  another origin is fetched once more, with CORS, as before.
-* An image loaded with `Driver::preload_image` or `load_image` and then put in a texture with
-  `WebGl::texture_image_url` or `WebGpu::create_texture_from_url` is kept as one no drawing uses
-  any more - the last 64 of those stay - where before it stayed till the page was left, as no
-  drawing asked for it: a game preloading the atlases of each level held them all.
-* A request the server-side rendering got no response to - f. ex. a timeout of a busy server -
-  stays out of the page's fetch cache, so the browser fetches it itself after hydration. Before,
-  the browser took the error from the page and showed it till the page was reloaded.
-* vertigo-cli: a page whose server-side rendering runs out of time (10 s) goes as `503` with
-  `Retry-After` and `Cache-Control: no-store`, or with the error status the app has set and
-  `no-store`. Before, it went as `200`, so a cache on the way (nginx, a CDN) could keep the
-  unfinished page - f. ex. one still "Loading..." - and give it to everyone, and a crawler index
-  it. The browser shows it as before, and the app fetches what's missing after hydration.
-* A nested rule set of `css!` with a character outside ASCII - f. ex. `::after { content: '✓'; };`
-  or a selector `[title='żółć'] { ... }` - is cut at its brackets. Before, they were found by the
-  number of a character and the rule set cut at that many bytes, so it lost its end, the console
-  said "Unexpected input after pseudo-selector rule set" and the rules could break, or the cut
-  fell inside a character and the app panicked.
-* vertigo-testing: with `E2E_HEADLESS=0` on a screen scaled up the window didn't fit it, so the
-  page was smaller than headless and cut off: screenshots of an element in part out of view
-  were clipped, and the pointer aimed at its middle went elsewhere. Chrome now gets
-  `--force-device-scale-factor=1`, a pixel of the page a pixel of the screen, as headless.
+* A task started with `spawn` ran a second or more late in a background tab.
+* In a background tab a `LazyCache` kept its old response a second or more after its
+  `bearer_auth` token changed.
+* The driver kept every cleared timer in memory until the page was closed.
+* A WebGL or WebGPU texture fetched an image of the page's own origin again, where the one
+  loaded for canvases or with `Driver::preload_image` was at hand.
+* An image loaded beforehand and then put in a texture stayed in memory till the page was left.
+* A request the SSR got no response to, f. ex. a timeout, went into the page's fetch cache, so the
+  browser showed the error till the page was reloaded.
+* vertigo-cli: a page whose SSR ran out of time went as `200`, which a cache could keep. It goes as
+  `503` with `Retry-After` and `Cache-Control: no-store`.
+* A nested rule set of `css!` with a character outside ASCII, f. ex. `content: '✓'`, lost its end
+  or panicked.
+* vertigo-testing: with `E2E_HEADLESS=0` on a scaled-up screen the page was smaller than headless
+  and cut off. Chrome gets `--force-device-scale-factor=1`.
+
+### Internals
+
+* The benchmark suites run on vertigo-testing's thirtyfour, and fantoccini is gone.
+* The JS bundle is built without rollup-plugin-sourcemaps, unmaintained and vulnerable through
+  decode-uri-component. It changed nothing in the bundle.
 
 ## 0.15.0 - 2026-11-28
 
