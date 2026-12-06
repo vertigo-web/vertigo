@@ -42,10 +42,10 @@ actix-http = "3"
 # Nor `cookies`, in actix-web and awc: the request's cookies are read from its header, and
 # actix-web 4 and awc 3 are on cookie 0.16, with no fix for RUSTSEC-2026-0594. An app using
 # `actix_web::cookie` turns `cookies` on in its own actix-web.
-actix-web = { version = "4.16", default-features = false, features = ["macros", "compress-brotli", "compress-gzip", "compress-zstd", "unicode", "compat", "ws"] }
-awc = { version = "3.8", default-features = false, features = ["compress-brotli", "compress-gzip", "compress-zstd", "rustls-0_23-webpki-roots"] }
+actix-web = { version = "4.21", default-features = false, features = ["macros", "compress-brotli", "compress-gzip", "compress-zstd", "unicode", "compat", "ws"] }
+awc = { version = "3.11", default-features = false, features = ["compress-brotli", "compress-gzip", "compress-zstd", "rustls-0_23-webpki-roots"] }
 base64 = "0.23"
-brotli = "9.0"
+brotli = "9.1"
 chrono = "0.4"
 clap = { version = "4.6", features = ["derive"] }
 crc = "3.4"
@@ -56,18 +56,18 @@ html-escape = "0.3"
 ignore = "0.4"
 include_dir = "0.7"
 log = "0.4"
-notify = "8.2"
+notify = "9.0"
 parking_lot = "0.13"
 pkg-version = "1"
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "logging", "std", "tls12"] }
 time = "0.3"
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"
-tokio = { version = "1.53", features = ["full"] }
+tokio = { version = "1.54", features = ["full"] }
 tokio-retry = "0.3"
 url = "2.5"
 walkdir = "2.5"
-wasmtime = "50.0"
+wasmtime = "51.0"
 vertigo = { workspace = true }
 
 [lints]

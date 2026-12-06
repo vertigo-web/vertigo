@@ -1,5 +1,4 @@
 import { readdirSync, rmSync } from 'node:fs';
-import sourcemaps from 'rollup-plugin-sourcemaps';
 import terser from '@rollup/plugin-terser';
 import typescript from '@rollup/plugin-typescript';
 
@@ -55,7 +54,6 @@ export default [
         sourceMap: true,
         inlineSources: true,
       }),
-      sourcemaps(),
       terser(),
       chunks(),
     ],

@@ -1,4 +1,3 @@
-import sourcemaps from 'rollup-plugin-sourcemaps';
 import typescript from '@rollup/plugin-typescript';
 
 export default [
@@ -16,7 +15,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -33,7 +31,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -50,7 +47,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -67,7 +63,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -86,7 +81,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -103,7 +97,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -120,7 +113,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -139,7 +131,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -158,7 +149,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -177,7 +167,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -194,7 +183,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -211,7 +199,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -228,7 +215,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -245,7 +231,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -262,7 +247,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -279,7 +263,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -296,7 +279,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -313,7 +295,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -330,7 +311,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -347,7 +327,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -364,7 +343,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -383,7 +361,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -400,7 +377,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     },
     {
@@ -417,7 +393,6 @@ export default [
                 sourceMap: true,
                 inlineSources: true,
             }),
-            sourcemaps(),
         ],
     }
 ];

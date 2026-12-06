@@ -14,7 +14,7 @@ edition.workspace = true
 [dependencies]
 # The server under test needs nothing beyond the core - without `http2`, like vertigo-cli
 # (h2 0.3, RUSTSEC-2026-0258)
-actix-web = { version = "4.16", default-features = false }
+actix-web = { version = "4.21", default-features = false }
 anyhow = "1.0"
 libtest-mimic = "0.8"
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
