@@ -1,6 +1,13 @@
 <!-- markdownlint-configure-file { "no-duplicate-heading": { "siblings_only": true } } -->
 
 <!-- markdownlint-disable-next-line first-line-h1 -->
+## Unreleased
+
+### Added
+
+* vertigo-testing: `Server::start_with` serves a build together with endpoints of the suite's
+  own, f. ex. where a form of the app posts, or a stand-in for a service.
+
 ## 0.15.1 - 2026-12-06
 
 ### Added

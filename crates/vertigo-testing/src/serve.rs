@@ -1,9 +1,9 @@
 //! A build served in this process, as `vertigo serve` does it (SSR included), for apps that
-//! need no backend of their own.
+//! need no backend of their own, or only a few endpoints of the suite's own.
 
 use std::path::Path;
 
-use actix_web::{App, HttpServer, dev::ServerHandle, rt::System};
+use actix_web::{App, HttpServer, dev::ServerHandle, rt::System, web::ServiceConfig};
 use anyhow::{Context, Result, anyhow};
 use vertigo_cli::serve::{MountConfigBuilder, ServerState, vertigo_install};
 
@@ -17,6 +17,34 @@ impl Server {
     /// Serves `build_dir` at `/` on a free port. The directory is given by its absolute path,
     /// so the static files are served under it.
     pub async fn start(build_dir: &Path) -> Result<Self> {
+        Self::start_with(build_dir, |_| {}).await
+    }
+
+    /// Serves `build_dir` as [`Server::start`] does, together with what `configure` adds: the
+    /// endpoints the app's pages talk to, f. ex. where a form posts, or a stand-in for a service.
+    /// They come before the app, so the app's pages don't cover them. Like the app factory of
+    /// actix-web, `configure` runs once for each worker.
+    ///
+    /// ```no_run
+    /// use std::path::Path;
+    ///
+    /// use actix_web::{HttpResponse, web};
+    /// use vertigo_testing::serve::Server;
+    ///
+    /// async fn serve(build_dir: &Path) -> anyhow::Result<Server> {
+    ///     Server::start_with(build_dir, |cfg| {
+    ///         cfg.route(
+    ///             "/api/greeting",
+    ///             web::get().to(|| async { HttpResponse::Ok().body("Hello") }),
+    ///         );
+    ///     })
+    ///     .await
+    /// }
+    /// ```
+    pub async fn start_with<F>(build_dir: &Path, configure: F) -> Result<Self>
+    where
+        F: Fn(&mut ServiceConfig) + Clone + Send + 'static,
+    {
         let mount_config = MountConfigBuilder::new("/", build_dir.to_string_lossy())
             .build()
             .map_err(|err| anyhow!("can't read the build in {}: {err:?}", build_dir.display()))?;
@@ -30,7 +58,9 @@ impl Server {
         }
 
         let server = HttpServer::new(move || {
-            App::new().configure(|cfg| vertigo_install(cfg, &mount_config))
+            App::new()
+                .configure(&configure)
+                .configure(|cfg| vertigo_install(cfg, &mount_config))
         })
         .workers(2)
         .disable_signals()
