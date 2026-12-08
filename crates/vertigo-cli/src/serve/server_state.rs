@@ -235,7 +235,11 @@ impl ServerState {
                 CommandForBrowser::FetchCacheGet => {
                     browser_response::FetchCacheGet { data: None }.to_json()
                 }
-                CommandForBrowser::FetchExec { request, callback } => {
+                CommandForBrowser::FetchExec {
+                    request,
+                    callback,
+                    progress: _,
+                } => {
                     sender
                         .send(Message::FetchRequest { callback, request })
                         .inspect_err(|err| log::error!("Error sending FetchRequest: {err}"))
@@ -388,6 +392,11 @@ impl ServerState {
                 // And the focus.
                 CommandForBrowser::FocusRemember { id: _ }
                 | CommandForBrowser::FocusReturn { id: _ } => JsJson::Null,
+                // No file is picked on the server.
+                CommandForBrowser::FilesOf { dom_id: _ } => {
+                    browser_response::FilesOf { value: Vec::new() }.to_json()
+                }
+                CommandForBrowser::FileRelease { id: _ } => JsJson::Null,
                 // Nothing sounds on the server.
                 CommandForBrowser::Audio { op: _ } => JsJson::Null,
                 CommandForBrowser::GetRandom { min, max: _ } => {

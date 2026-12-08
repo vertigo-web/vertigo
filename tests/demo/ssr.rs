@@ -246,6 +246,78 @@ async fn check_state_kept(ctx: &Ctx) -> Result<()> {
     Ok(())
 }
 
+/// A file the visitor picked before the app started is there for the app once it has:
+/// hydration adopts the file input the server rendered, with what was picked into it, and
+/// `DomElementRef::files` reads it from there.
+///
+/// The visitor is a script that runs in every new document before the page's own, as in
+/// [`hydration_keeps_state`]. Once the document is parsed it picks a file by handing the input
+/// the files of a `DataTransfer`, made in the page - a script can't fill the file dialog.
+pub async fn hydration_keeps_picked_files(ctx: &Ctx) -> Result<()> {
+    println!("  -> SSR hydration keeps the files picked before the app started");
+
+    let added = ctx
+        .driver
+        .cdp()
+        .send_raw(
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": PICKER }),
+        )
+        .await
+        .context("adding the visitor's script failed")?;
+
+    let checked = check_files_kept(ctx).await;
+
+    // For this page load only, as above.
+    ctx.driver
+        .cdp()
+        .send_raw(
+            "Page.removeScriptToEvaluateOnNewDocument",
+            json!({ "identifier": added["identifier"] }),
+        )
+        .await
+        .context("removing the visitor's script failed")?;
+
+    checked
+}
+
+/// Picks a file into the input once the page is parsed, and notes whether the app had started by
+/// then.
+const PICKER: &str = r#"
+    if (window === top) {
+        document.addEventListener('DOMContentLoaded', () => {
+            const input = document.querySelector('input[type=file]');
+            const picked = new DataTransfer();
+            picked.items.add(new File(['Ala ma kota'], 'vertigo-demo-early.txt', { type: 'text/plain' }));
+            input.files = picked.files;
+            window.pickerWasFirst = window.__vertigo_hydration === undefined
+                && input.files.length === 1;
+        });
+    }
+"#;
+
+async fn check_files_kept(ctx: &Ctx) -> Result<()> {
+    ctx.open("/upload")
+        .await
+        .context("loading /upload failed")?;
+
+    // Without this, the check below would pass on a file picked once the app had started.
+    check_eq(
+        ctx.js("return window.pickerWasFirst ?? null").await?,
+        json!(true),
+        "the visitor should have picked the file before the app started",
+    )?;
+
+    click_by_text(ctx, "button", "Send in slices").await?;
+
+    // The content of the file `PICKER` makes
+    let sum: u32 = "Ala ma kota".bytes().map(u32::from).sum();
+    ctx.wait_for_text(&format!(
+        "Sent vertigo-demo-early.txt: 11 bytes in 1 slices, sum {sum}"
+    ))
+    .await
+}
+
 async fn read_values(fields: &[WebElement]) -> Result<Vec<String>> {
     let mut values = Vec::new();
 

@@ -122,6 +122,7 @@ pub use driver_module::{
 };
 pub use exports::start_app;
 pub use fetch::{
+    form_body::{BrowserFile, FormBody, UploadProgress},
     lazy_cache::{self, LazyCache},
     lazy_list_cache::LazyListCache,
     request_builder::{RequestBody, RequestBuilder, RequestResponse, ResponseBody},

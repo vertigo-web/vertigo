@@ -63,8 +63,34 @@ impl CommandForBrowserApi {
             .unwrap_or_else(SsrFetchCache::empty)
     }
 
-    pub fn fetch_exec(&self, request: SsrFetchRequest, callback: CallbackId) {
-        exec_command(CommandForBrowser::FetchExec { request, callback });
+    pub fn fetch_exec(
+        &self,
+        request: SsrFetchRequest,
+        callback: CallbackId,
+        progress: Option<CallbackId>,
+    ) {
+        exec_command(CommandForBrowser::FetchExec {
+            request,
+            callback,
+            progress,
+        });
+    }
+
+    /// See [`crate::DomElementRef::files`].
+    pub fn files_of(&self, dom_id: u64) -> Vec<browser_response::FileInfo> {
+        let response = exec_command(CommandForBrowser::FilesOf { dom_id });
+
+        match decode_json::<browser_response::FilesOf>(response) {
+            Ok(response) => response.value,
+            Err(err) => {
+                log::error!("files_of -> decode error = {err}");
+                Vec::new()
+            }
+        }
+    }
+
+    pub fn file_release(&self, id: u64) {
+        exec_command(CommandForBrowser::FileRelease { id });
     }
 
     pub fn set_status(&self, status: u16) {

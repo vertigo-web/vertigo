@@ -68,6 +68,13 @@ pub mod safe_wrappers {
         /// The calls of `vertigo::audio` the browser got, in order.
         pub static TEST_AUDIO: std::cell::RefCell<Vec<crate::dev::command::AudioOp>> =
             Default::default();
+
+        /// The files the tests pretend were picked into a file input (`DomElementRef::files`).
+        pub static TEST_FILES: std::cell::RefCell<Vec<browser_response::FileInfo>> =
+            Default::default();
+
+        /// The files the browser was told it may forget (`BrowserFile`), in order.
+        pub static TEST_RELEASED_FILES: std::cell::RefCell<Vec<u64>> = Default::default();
     }
 
     /// `localStorage` off the browser, f. ex. in an app's tests on the host: a map of the
@@ -95,6 +102,24 @@ pub mod safe_wrappers {
 
     #[cfg(not(test))]
     fn audio(_op: crate::dev::command::AudioOp) {}
+
+    #[cfg(test)]
+    fn files() -> Vec<browser_response::FileInfo> {
+        TEST_FILES.with(|files| files.borrow().clone())
+    }
+
+    #[cfg(not(test))]
+    fn files() -> Vec<browser_response::FileInfo> {
+        Vec::new()
+    }
+
+    #[cfg(test)]
+    fn file_released(id: u64) {
+        TEST_RELEASED_FILES.with(|ids| ids.borrow_mut().push(id));
+    }
+
+    #[cfg(not(test))]
+    fn file_released(_id: u64) {}
 
     #[cfg(test)]
     fn env(name: &str) -> Option<String> {
@@ -181,6 +206,13 @@ pub mod safe_wrappers {
                             Ok(op) => audio(op),
                             Err(err) => log::error!("audio -> decode error = {err}"),
                         }
+                        JsJson::Null
+                    }
+                    CommandForBrowser::FilesOf { dom_id: _ } => {
+                        browser_response::FilesOf { value: files() }.to_json()
+                    }
+                    CommandForBrowser::FileRelease { id } => {
+                        file_released(id);
                         JsJson::Null
                     }
                     CommandForBrowser::FetchExec { .. }

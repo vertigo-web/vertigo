@@ -1,4 +1,5 @@
 use crate::{
+    BrowserFile,
     dom::dom_id::DomId,
     driver_module::api::{DomAccess, api_browser_command},
 };
@@ -95,6 +96,41 @@ impl DomElementRef {
     /// [`Driver::exit_fullscreen`]: crate::Driver::exit_fullscreen
     pub fn request_fullscreen(&self) {
         api_browser_command().fullscreen(Some(self.id.to_u64()));
+    }
+
+    /// The files picked into this `<input type="file">` now - also before the app took over
+    /// the page rendered by the server. The browser keeps their content, which a
+    /// [`FormBody`](crate::FormBody) sends, whole or in slices, without it going through the
+    /// wasm, so they may be big. None on the server and in an element of another kind.
+    ///
+    /// ```rust
+    /// use vertigo::{FormBody, RequestBuilder, dom, dom_element, get_driver};
+    ///
+    /// let input = dom_element! { <input type="file" /> };
+    /// let input_ref = input.get_ref();
+    /// let send = move |_| {
+    ///     let form = input_ref
+    ///         .files()
+    ///         .iter()
+    ///         .fold(FormBody::new(), |form, file| form.file("file", file));
+    ///     get_driver().spawn(async move {
+    ///         let _ = RequestBuilder::post("/upload").body_form(form).call().await;
+    ///     });
+    /// };
+    ///
+    /// dom! {
+    ///     <div>
+    ///         {input}
+    ///         <button on_click={send}>"Send"</button>
+    ///     </div>
+    /// };
+    /// ```
+    pub fn files(&self) -> Vec<BrowserFile> {
+        api_browser_command()
+            .files_of(self.id.to_u64())
+            .into_iter()
+            .map(BrowserFile::new)
+            .collect()
     }
 }
 

@@ -92,6 +92,13 @@ pub async fn send_request(
     target: FetchTarget,
     cookie: Option<String>,
 ) -> SsrFetchResponse {
+    // The files of a form are in the browser, and on the server no file is picked
+    if let SsrFetchRequestBody::Form { .. } = request_params.body {
+        return SsrFetchResponse::Err {
+            message: "A form body (FormBody) is sent only by the browser".to_string(),
+        };
+    }
+
     send_request_inner(request_params, target, cookie).await
 }
 
@@ -105,7 +112,8 @@ fn get_headers_and_body(
     body: &SsrFetchRequestBody,
 ) -> (BTreeMap<String, String>, BodyToSend) {
     match body.clone() {
-        SsrFetchRequestBody::None => (headers, BodyToSend::None),
+        // A form doesn't get this far, see `send_request`
+        SsrFetchRequestBody::None | SsrFetchRequestBody::Form { .. } => (headers, BodyToSend::None),
         SsrFetchRequestBody::Data { data } => {
             if !headers.contains_key("content-type") {
                 headers.insert(
@@ -248,7 +256,11 @@ mod tests {
     use vertigo::{JsJson, dev::SsrFetchResponseContent};
 
     use super::decode_body;
-    use super::{FetchTarget, request_headers};
+    use super::{FetchTarget, request_headers, send_request};
+    use vertigo::{
+        FetchMethod,
+        dev::{SsrFetchRequest, SsrFetchRequestBody, SsrFetchResponse},
+    };
 
     const COOKIE: &str = "session=abc; theme=dark";
 
@@ -263,6 +275,31 @@ mod tests {
         match content {
             SsrFetchResponseContent::Json(json) => json,
             SsrFetchResponseContent::Text(text) => panic!("expected json, got text: {text:?}"),
+        }
+    }
+
+    /// Nothing is sent: the request would go to an address that nothing listens on.
+    #[actix_web::test]
+    async fn a_form_is_sent_only_by_the_browser() {
+        let request = SsrFetchRequest {
+            method: FetchMethod::POST,
+            url: "http://127.0.0.1:9/upload".to_string(),
+            headers: BTreeMap::new(),
+            body: SsrFetchRequestBody::Form {
+                parts: JsJson::List(Vec::new()),
+            },
+        };
+
+        let response = send_request(
+            request,
+            FetchTarget::External("http://127.0.0.1:9/upload".to_string()),
+            None,
+        )
+        .await;
+
+        match response {
+            SsrFetchResponse::Err { message } => assert!(message.contains("browser"), "{message}"),
+            SsrFetchResponse::Ok { status, .. } => panic!("sent, with status {status}"),
         }
     }
 

@@ -18,6 +18,10 @@ pub enum CommandForBrowser {
     FetchExec {
         request: SsrFetchRequest,
         callback: CallbackId,
+        /// Where the browser tells how much of the body it has sent, as an
+        /// [`UploadProgress`](crate::UploadProgress), see
+        /// [`RequestBuilder::on_upload_progress`](crate::RequestBuilder::on_upload_progress).
+        progress: Option<CallbackId>,
     },
     SetStatus {
         status: u16,
@@ -137,6 +141,17 @@ pub enum CommandForBrowser {
     /// [`crate::Driver::exit_fullscreen`].
     Fullscreen {
         dom_id: Option<u64>,
+    },
+
+    /// The files picked into the file input `dom_id`, kept by the browser under numbers of
+    /// their own, see [`crate::DomElementRef::files`]. Answers [`browser_response::FilesOf`].
+    FilesOf {
+        dom_id: u64,
+    },
+
+    /// The browser may forget the file kept as `id`, see [`crate::BrowserFile`].
+    FileRelease {
+        id: u64,
     },
 
     /// Remember the element with the focus as `id`, see [`crate::Driver::remember_focus`].
@@ -384,6 +399,20 @@ pub mod browser_response {
     #[derive(AutoJsJson)]
     pub struct GetRandom {
         pub value: u32,
+    }
+
+    #[derive(AutoJsJson)]
+    pub struct FilesOf {
+        pub value: Vec<FileInfo>,
+    }
+
+    /// A file the browser keeps, see [`crate::BrowserFile`].
+    #[derive(AutoJsJson, Debug, Clone, PartialEq)]
+    pub struct FileInfo {
+        pub id: u64,
+        pub name: String,
+        pub size: u64,
+        pub mime: String,
     }
 }
 

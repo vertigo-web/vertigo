@@ -218,6 +218,22 @@ export default [
         ],
     },
     {
+        input: 'crates/vertigo/src/driver_module/src_js/api/command/files.test.ts',
+        output: [
+            {
+                sourcemap: true,
+                file: 'build/files.test.js',
+                format: 'cjs',
+            }
+        ],
+        plugins: [
+            typescript({
+                sourceMap: true,
+                inlineSources: true,
+            }),
+        ],
+    },
+    {
         input: 'crates/vertigo/src/driver_module/src_js/api/command/focusReturn.test.ts',
         output: [
             {

@@ -5,6 +5,7 @@ import { ModuleControllerType } from "../wasm_init";
 import { ExportType } from "../wasm_module";
 import { fetchCacheGet } from "./command/fetchCacheGet";
 import { fetchExec, FetchRequestType } from "./command/fetchExec";
+import { BrowserFiles } from "./command/files";
 import { CallbackId } from "./types";
 import { Interval } from "./command/interval";
 import type { TimerKind } from "./command/interval";
@@ -43,6 +44,17 @@ type ExecType
         FetchExec: {
             callback: CallbackId,
             request: FetchRequestType,
+            progress: CallbackId | null,
+        }
+    }
+    | {
+        FilesOf: {
+            dom_id: number,
+        }
+    }
+    | {
+        FileRelease: {
+            id: number,
         }
     }
     | {
@@ -225,6 +237,7 @@ export class Api {
     private readonly focusReturns: FocusReturns;
     private readonly audio: LazyAudio;
     private readonly images: LazyImages;
+    private readonly files: BrowserFiles;
 
 
     constructor(private readonly metadata: Metadata, private readonly getWasm: () => ModuleControllerType<ExportType>) {
@@ -244,6 +257,7 @@ export class Api {
         this.images = new LazyImages((callback_id, answer) => {
             getWasm().wasmCommand({ CallbackCall: { callback_id, value: answer } });
         });
+        this.files = new BrowserFiles();
     }
 
     exec(arg: JsJsonType): JsJsonType {
@@ -316,7 +330,16 @@ export class Api {
         switch (command) {
             case 'FetchExec':
                 // It hands wasm its errors too.
-                void fetchExec(this.getWasm, params.callback, params.request);
+                void fetchExec(this.getWasm, params.callback, params.request, params.progress, this.files);
+                return null;
+
+            case 'FilesOf':
+                return {
+                    value: this.files.of(this.dom.nodes.getAnyOption(params.dom_id)),
+                };
+
+            case 'FileRelease':
+                this.files.release(params.id);
                 return null;
 
             case 'WebsocketRegister':
