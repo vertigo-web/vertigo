@@ -21,6 +21,13 @@
 
 * `RequestBody` has the variant `Form`, so a `match` over it needs an arm for it.
 
+### Fixed
+
+* vertigo-cli: `--proxy` read a request's body into memory before passing it on, and answered one
+  over 256 KB, f. ex. a form with a photo, with `413`. It streams the body through as it comes. A
+  request with a body has no time limit there any more, as it lasts as long as the browser takes
+  to send it.
+
 ## 0.15.1 - 2026-12-06
 
 ### Added

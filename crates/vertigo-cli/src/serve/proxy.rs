@@ -2,7 +2,7 @@
 
 use actix_web::{
     App, HttpRequest, HttpResponse,
-    body::{BodyStream, MessageBody},
+    body::{BodyStream, MessageBody, SizedStream},
     dev::{Decompress, Payload, RequestHead, ServiceFactory, ServiceRequest},
     guard,
     http::header::{self, HeaderName},
@@ -12,7 +12,7 @@ use awc::ClientResponse;
 use futures::StreamExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use crate::serve::http_client::http_client;
+use crate::serve::http_client::{http_client, http_client_without_timeout};
 
 pub fn install_proxy<T>(app: App<T>, path: String, target: String) -> App<T>
 where
@@ -35,7 +35,7 @@ where
                     .to(websocket),
             )
             .default_service(web::to({
-                move |req: HttpRequest, body: web::Bytes| {
+                move |req: HttpRequest, payload: web::Payload| {
                     let path = path.clone();
                     let target = target.clone();
                     async move {
@@ -44,12 +44,24 @@ where
 
                         log::info!("proxy {method} {} -> {target_url}", req.uri().path());
 
-                        let request = http_client().request_from(&target_url, req.head());
+                        // A body goes on as it comes, so the request lasts as long as the
+                        // browser takes to send it - with a big file longer than the timeout.
+                        let body = body_of(req.head());
+                        let client = match body {
+                            Body::Empty => http_client(),
+                            Body::Sized(_) | Body::Chunked => http_client_without_timeout(),
+                        };
+                        let mut request = client.request_from(&target_url, req.head());
+                        // This server has told the browser to go on already, if it asked: awc
+                        // would ask the target again, and wait for its answer.
+                        request.headers_mut().remove(header::EXPECT);
 
-                        let response = if !body.is_empty() {
-                            request.send_body(body)
-                        } else {
-                            request.send()
+                        let response = match body {
+                            Body::Empty => request.send(),
+                            Body::Sized(length) => {
+                                request.send_body(SizedStream::new(length, payload))
+                            }
+                            Body::Chunked => request.send_stream(payload),
                         };
 
                         match response.await {
@@ -80,6 +92,38 @@ fn forward_response(response: ClientResponse<Decompress<Payload>>) -> HttpRespon
         }
     }
     forwarded.streaming(response)
+}
+
+/// How the body of a request comes, which over HTTP/1.1, all this server speaks, its headers
+/// tell.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Body {
+    Empty,
+    /// `Content-Length` bytes, which the target is told too.
+    Sized(u64),
+    /// `Transfer-Encoding: chunked`, of a length nobody knows up front.
+    Chunked,
+}
+
+fn body_of(head: &RequestHead) -> Body {
+    let chunked = head
+        .headers
+        .get(header::TRANSFER_ENCODING)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.to_ascii_lowercase().contains("chunked"));
+    if chunked {
+        return Body::Chunked;
+    }
+
+    let length = head
+        .headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok());
+    match length {
+        None | Some(0) => Body::Empty,
+        Some(length) => Body::Sized(length),
+    }
 }
 
 /// Where a request under `path` goes: the rest of its path, and its query, after `target`.
@@ -196,7 +240,31 @@ mod tests {
     use awc::ws::{CloseCode, CloseReason, Frame, Message};
     use futures::{SinkExt, StreamExt};
 
-    use super::{http_client, install_proxy};
+    use super::{http_client, http_client_without_timeout, install_proxy};
+
+    /// More than the 256 KB that actix-web reads into memory at most: f. ex. a form with a photo.
+    const BIG: usize = 1024 * 1024;
+
+    /// A backend's upload: how much of a body came, and the headers telling how it came.
+    async fn body(req: HttpRequest, mut body: web::Payload) -> actix_web::Result<String> {
+        let mut length = 0;
+        while let Some(chunk) = body.next().await {
+            length += chunk?.len();
+        }
+        let seen = |name: header::HeaderName| {
+            req.headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("-")
+                .to_string()
+        };
+        Ok(format!(
+            "{length} bytes, content-length {}, transfer-encoding {}, expect {}",
+            seen(header::CONTENT_LENGTH),
+            seen(header::TRANSFER_ENCODING),
+            seen(header::EXPECT),
+        ))
+    }
 
     /// A backend's websocket: says what path and query it got, then echoes text and binary
     /// messages, and answers a close with the same reason.
@@ -254,6 +322,7 @@ mod tests {
             App::new()
                 .route("/api/ws", web::get().to(echo))
                 .route("/api/hello", web::get().to(|| async { "hi" }))
+                .route("/api/body", web::post().to(body))
                 .service(
                     web::resource("/api/cookies")
                         .wrap(middleware::Compress::default())
@@ -331,6 +400,88 @@ mod tests {
             .await?;
 
         assert_eq!(response.body().await?, "hi");
+
+        stop(servers).await;
+        Ok(())
+    }
+
+    /// Sent as curl sends one, with `Expect: 100-continue`, which this server answers itself.
+    #[actix_web::test]
+    async fn a_big_body_goes_through_with_its_length() -> TestResult {
+        let (proxy, servers) = proxy_to_backend()?;
+
+        let mut response = http_client()
+            .post(format!("http://{proxy}/api/body"))
+            .insert_header((header::EXPECT, "100-continue"))
+            .send_body(vec![7u8; BIG])
+            .await?;
+
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            response.body().await?,
+            format!("{BIG} bytes, content-length {BIG}, transfer-encoding -, expect -")
+        );
+
+        stop(servers).await;
+        Ok(())
+    }
+
+    #[actix_web::test]
+    async fn a_body_of_unknown_length_goes_through_in_chunks() -> TestResult {
+        let (proxy, servers) = proxy_to_backend()?;
+
+        let chunks = futures::stream::iter(
+            (0..4).map(|_| Ok::<_, std::io::Error>(web::Bytes::from(vec![7u8; BIG / 4]))),
+        );
+        let mut response = http_client()
+            .post(format!("http://{proxy}/api/body"))
+            .send_stream(chunks)
+            .await?;
+
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            response.body().await?,
+            format!("{BIG} bytes, content-length -, transfer-encoding chunked, expect -")
+        );
+
+        stop(servers).await;
+        Ok(())
+    }
+
+    /// A body the browser takes longer to send than the 5 s awc gives a whole request, f. ex. a
+    /// big file over a slow connection.
+    #[actix_web::test]
+    async fn a_slow_body_is_not_cut_off() -> TestResult {
+        // Over the 8 KB awc gathers before it sends anything, the head of the request too: a
+        // smaller first chunk would keep the head back, and the server would time it out
+        const CHUNK: usize = 16 * 1024;
+
+        let (proxy, servers) = proxy_to_backend()?;
+
+        let chunks = futures::stream::unfold(0, |sent| async move {
+            match sent {
+                0 => {}
+                1 => tokio::time::sleep(Duration::from_millis(5500)).await,
+                _ => return None,
+            }
+            Some((
+                Ok::<_, std::io::Error>(web::Bytes::from(vec![7u8; CHUNK])),
+                sent + 1,
+            ))
+        });
+        let mut response = http_client_without_timeout()
+            .post(format!("http://{proxy}/api/body"))
+            .send_stream(chunks)
+            .await?;
+
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            response.body().await?,
+            format!(
+                "{} bytes, content-length -, transfer-encoding chunked, expect -",
+                2 * CHUNK
+            )
+        );
 
         stop(servers).await;
         Ok(())
