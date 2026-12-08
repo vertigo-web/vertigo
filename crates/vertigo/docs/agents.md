@@ -269,6 +269,11 @@ task runner, and they also work during server-side rendering.
 - **Actions** (POST, PUT, DELETE): `RequestBuilder::post(..).body_json(..).call().await` in a
   spawned task, then update state, or `.forget()` the caches that showed the old data.
 - **JSON types**: `#[derive(AutoJsJson)]`, not serde.
+- **Types shared with a server on serde**: the feature `serde_json`, in `[dev-dependencies]`
+  alone, turns a `serde_json::Value` into a `JsJson` and back the way the browser does. A test
+  then checks that both sides agree: `from_json(JsJson::from(serde_json::to_value(&item)?))`
+  gives the same item, and so does `serde_json::from_value(Value::from(to_json(item)))` the
+  other way round.
 - **Text**, f. ex. a Markdown file from `include_static!`: a body that isn't JSON comes to the
   callback as [`ResponseBody::Text`](crate::ResponseBody).
 - **Files**, f. ex. an upload: not `on_change_file`, which reads the whole file into the wasm.
