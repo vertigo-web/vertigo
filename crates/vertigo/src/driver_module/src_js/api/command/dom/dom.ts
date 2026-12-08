@@ -414,13 +414,23 @@ export class DriverDom {
     // a checkbox or a radio button stops following once the user has clicked it.
     private writeAttr(label: string, id: number, name: string, value: string | null) {
         const node = this.nodes.getNode(label, id);
+        const unchanged = node.getAttribute(name) === value;
 
         if (value === null) {
             node.removeAttribute(name);
-        } else if (node.getAttribute(name) !== value) {
+        } else if (!unchanged) {
             // Not set again when it already has it: an iframe's `src` or `srcdoc` set to the
             // value it has reloads the frame. A node hydration adopted has its attributes already.
             node.setAttribute(name, value);
+        }
+
+        // An input whose attribute is as it was shows what the visitor did with it: the text
+        // typed into it and whether it's checked are theirs, f. ex. from before the app started,
+        // on an input hydration adopted with the attributes of the server's page. Not so
+        // a textarea: the server renders its `value` as an attribute, which the textarea doesn't
+        // show, so it gets its text here in any case.
+        if (unchanged && node instanceof HTMLInputElement) {
+            return;
         }
 
         if (name == "value") {
