@@ -282,6 +282,83 @@ impl DomElement {
         self
     }
 
+    /// For an element that does something only when the app runs in the browser, f. ex.
+    /// a button with `on_click`. The page from the server, all a browser without JavaScript
+    /// ever gets, has it `hidden`, and it shows up once the app takes the page over.
+    ///
+    /// The element is there on both sides and only `hidden` differs, so the page from the
+    /// server still matches the app's and hydration takes the element over. A `display` from
+    /// the element's own CSS wins over `hidden`, though, so such an element needs
+    /// `:is([hidden]) { display: none; }` in its `css!` as well. Not `[hidden]`, which in `css!`
+    /// means the `Css` in a variable `hidden`.
+    ///
+    /// The app takes the page over after the page has loaded, so what comes after the element
+    /// moves then, under the reader's eyes, and PageSpeed counts that as a layout shift. A
+    /// stand-in of the same size in its place, see [`no_script_only`](Self::no_script_only),
+    /// keeps the page still.
+    ///
+    /// ```rust
+    /// use vertigo::{Value, bind, css, dom, dom_element};
+    ///
+    /// let count = Value::new(0);
+    /// let style = css! {"
+    ///     display: inline-flex;
+    ///     :is([hidden]) { display: none; };
+    /// "};
+    /// let more = dom_element! {
+    ///     <button css={style} on_click={bind!(count, |_| count.change(|count| *count += 1))}>
+    ///         "More"
+    ///     </button>
+    /// }
+    /// .script_only();
+    ///
+    /// let list = dom! {
+    ///     <div>
+    ///         <p>{count}</p>
+    ///         {more}
+    ///     </div>
+    /// };
+    /// ```
+    pub fn script_only(self) -> Self {
+        if get_driver().is_server() {
+            return self.attr_static("hidden", "hidden");
+        }
+        self
+    }
+
+    /// The opposite of [`script_only`](Self::script_only): a stand-in for a browser without
+    /// JavaScript, f. ex. a link to the next page in place of a button that shows more. It comes
+    /// from the server as it is and goes `hidden` once the app takes the page over. A `display`
+    /// from its own CSS wins over `hidden` here too, see [`script_only`](Self::script_only).
+    ///
+    /// Not a field, though: the reader can type into it before the app takes the page over, and
+    /// it would go `hidden` with what they typed - and, hidden, still be sent with its form.
+    /// Keep the field on both sides instead, with a `script_only` button that fills it.
+    ///
+    /// ```rust
+    /// use vertigo::{Value, bind, dom, dom_element};
+    ///
+    /// let shown = Value::new(10);
+    /// let more = dom_element! {
+    ///     <button on_click={bind!(shown, |_| shown.change(|shown| *shown += 10))}>"More"</button>
+    /// }
+    /// .script_only();
+    /// let next = dom_element! { <a href="?shown=20">"More"</a> }.no_script_only();
+    ///
+    /// let footer = dom! {
+    ///     <nav>
+    ///         {more}
+    ///         {next}
+    ///     </nav>
+    /// };
+    /// ```
+    pub fn no_script_only(self) -> Self {
+        if get_driver().is_browser() {
+            return self.attr_static("hidden", "hidden");
+        }
+        self
+    }
+
     pub fn get_ref(&self) -> DomElementRef {
         DomElementRef::new(self.id_dom)
     }

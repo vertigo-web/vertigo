@@ -376,6 +376,14 @@ Your component code runs on the server first, then again in the browser.
   the server's HTML differ from what the browser renders.
 - Guard browser-only work (`js!`, focusing an element, measuring layout) with
   `get_driver().is_browser()`.
+- An element that does nothing without the app, f. ex. a button with only `on_click`, goes
+  [`script_only()`](crate::DomElement::script_only) on a `dom_element!`: the server's page has it
+  `hidden`. A stand-in for a browser without JavaScript, f. ex. a link in place of that button,
+  goes [`no_script_only()`](crate::DomElement::no_script_only). Use them rather than leaving the
+  element out on one side: hydration may then take a later element with the same tag for it and
+  drop the nodes in between, with what the reader typed into them. Either kind, with a `display`
+  in its `css!`, needs `:is([hidden]) { display: none; }` there as well (`[hidden]` in `css!`
+  means the `Css` in a variable `hidden`).
 - What the browser keeps (`local_storage_get`) the server doesn't have: read it in an event or
   an animation frame, not in the first render, or the page differs from the server's.
 

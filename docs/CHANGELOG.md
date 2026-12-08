@@ -19,6 +19,10 @@
   of the answer comes for so long, f. ex. an upload whose connection went silent, which the
   browser alone may wait on for many minutes.
 * The demo has the tab "Upload", sending a file in slices to its server.
+* `DomElement::script_only` and `no_script_only`: an element that does something only with the
+  app running comes from the server `hidden` and shows up in the browser, and a stand-in for a
+  browser without JavaScript the other way round. The page from the server keeps the same nodes,
+  so hydration takes it over.
 
 ### Changed
 
