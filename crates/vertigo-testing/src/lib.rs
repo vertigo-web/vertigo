@@ -9,7 +9,8 @@
 //! The building blocks of an environment:
 //!
 //! - [`build`]: the apps, with the vertigo-cli library, and the backend, with cargo,
-//! - [`serve`]: a build served in this process, as `vertigo serve` does,
+//! - [`serve`]: a build served in this process, as `vertigo serve` does, maybe with endpoints
+//!   of the suite's own,
 //! - [`free_port`]: a port for a server the suite starts.
 //!
 //! Settings come from `E2E_*` environment variables, see [`Settings`].

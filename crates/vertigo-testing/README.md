@@ -7,7 +7,7 @@ Harness for end-to-end browser tests of [vertigo](https://crates.io/crates/verti
 ![MIT or Apache 2.0 licensed](https://img.shields.io/crates/l/vertigo-testing.svg)
 
 * Builds the apps with the vertigo-cli library and serves them with SSR, as `vertigo serve` does,
-  or runs a backend of your own.
+  maybe with endpoints of the suite's own, or runs a backend of your own.
 * Starts the environment once per suite and gives every test its own Chrome session
   ([thirtyfour](https://crates.io/crates/thirtyfour)), downloading a matching chromedriver.
 * Helpers that know how a vertigo app behaves - waiting for the app to take over the
