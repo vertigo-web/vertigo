@@ -14,6 +14,7 @@ mod client_message;
 mod connection;
 mod items;
 mod stub_api;
+mod upload;
 mod ws_collection;
 
 /// Re-exported so a caller can hold on to what [`start_background`] returns without taking a
@@ -43,6 +44,8 @@ pub fn build_server(host: &str, port: u16) -> std::io::Result<Server> {
             .route("/api/items/{id}", web::get().to(items::get_one))
             .route("/api/items/{id}", web::put().to(items::update))
             .route("/api/items/{id}", web::delete().to(items::delete))
+            // Upload demo
+            .route("/api/upload", web::post().to(upload::upload))
             .configure(stub_api::configure)
     })
     .bind((host, port))?

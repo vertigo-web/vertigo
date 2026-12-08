@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::time::Duration;
 
 use crate::{
-    CollectionKey, Computed, Context, FetchMethod, JsJson, JsJsonDeserialize, JsJsonSerialize,
-    LazyCache, LazyListCache, Value,
+    BrowserFile, CollectionKey, Computed, Context, FetchMethod, FormBody, JsJson,
+    JsJsonDeserialize, JsJsonSerialize, LazyCache, LazyListCache, UploadProgress, Value,
     dev::{SsrFetchRequest, SsrFetchRequestBody, SsrFetchResponse, SsrFetchResponseContent},
     driver_module::api::api_fetch,
     from_json, transaction,
@@ -13,6 +14,8 @@ use crate::{
 #[derive(Debug, Clone)]
 pub enum RequestBody {
     Json(JsJson),
+    /// `multipart/form-data`, see [`RequestBuilder::body_form`].
+    Form(FormBody),
 }
 
 /// The body of a response, as [`RequestBuilder::lazy_cache`] and [`RequestResponse::into`] hand it
@@ -54,6 +57,9 @@ pub struct RequestBuilder {
     bearer_auth: Computed<Option<String>>,
     body: Option<RequestBody>,
     ttl: Option<Duration>,
+    /// What hears the progress of the upload, as the browser tells it - decoded there, so that
+    /// an app not asking for it doesn't carry the code decoding it.
+    upload_progress: Option<Rc<dyn Fn(JsJson)>>,
 }
 
 impl RequestBuilder {
@@ -67,6 +73,7 @@ impl RequestBuilder {
             bearer_auth: init_bearer.to_computed(),
             body: None,
             ttl: None,
+            upload_progress: None,
         }
     }
 
@@ -125,6 +132,41 @@ impl RequestBuilder {
         self.body(RequestBody::Json(body))
     }
 
+    /// A `multipart/form-data` body, with files picked in the browser or slices of them, see
+    /// [`FormBody`].
+    #[must_use]
+    pub fn body_form(self, body: FormBody) -> Self {
+        self.body(RequestBody::Form(body))
+    }
+
+    /// `progress` hears how much of the body the browser has sent, while it sends it - f. ex.
+    /// for a bar going on while a big file goes up. Only in the browser, and only for a request
+    /// sent with [`Self::call`]: [`Self::lazy_cache`] and [`Self::lazy_list_cache`] don't tell
+    /// it. A request to another origin which tells its progress, the browser checks with the
+    /// server first (a CORS preflight), whatever its body.
+    ///
+    /// ```rust
+    /// use vertigo::{BrowserFile, FormBody, RequestBuilder, Value};
+    ///
+    /// fn upload(file: &BrowserFile, percent: Value<u64>) -> RequestBuilder {
+    ///     RequestBuilder::post("/upload")
+    ///         .body_form(FormBody::new().file("file", file))
+    ///         .on_upload_progress(move |progress| {
+    ///             percent.set(100 * progress.sent / progress.total.max(1));
+    ///         })
+    /// }
+    /// ```
+    #[must_use]
+    pub fn on_upload_progress(mut self, progress: impl Fn(UploadProgress) + 'static) -> Self {
+        self.upload_progress = Some(Rc::new(move |value| {
+            match from_json::<UploadProgress>(value) {
+                Ok(sent) => progress(sent),
+                Err(err) => log::error!("upload progress -> decode error = {err}"),
+            }
+        }));
+        self
+    }
+
     #[must_use]
     pub fn headers(mut self, headers: BTreeMap<String, String>) -> Self {
         self.headers = headers;
@@ -161,7 +203,14 @@ impl RequestBuilder {
     }
 
     pub fn to_request(self, token: Option<String>) -> SsrFetchRequest {
+        self.into_request_and_files(token).0
+    }
+
+    /// [`Self::to_request`], and the files of a form, which the browser keeps until the request
+    /// is sent.
+    fn into_request_and_files(self, token: Option<String>) -> (SsrFetchRequest, Vec<BrowserFile>) {
         let mut headers = self.headers;
+        let mut files = Vec::new();
 
         let body = match self.body {
             None => SsrFetchRequestBody::None,
@@ -174,18 +223,25 @@ impl RequestBuilder {
                 }
                 SsrFetchRequestBody::Data { data }
             }
+            // The browser gives the form its `Content-Type`, with the boundary of the parts
+            Some(RequestBody::Form(form)) => {
+                let (parts, form_files) = form.into_parts();
+                files = form_files;
+                SsrFetchRequestBody::Form { parts }
+            }
         };
 
         if let Some(token) = token {
             headers.insert("Authorization".into(), format!("Bearer {token}"));
         }
 
-        SsrFetchRequest {
+        let request = SsrFetchRequest {
             method: self.method,
             url: self.url,
             headers,
             body,
-        }
+        };
+        (request, files)
     }
 
     pub fn to_request_context(self, context: &Context) -> SsrFetchRequest {
@@ -196,10 +252,12 @@ impl RequestBuilder {
 
     pub async fn call(self) -> RequestResponse {
         let token = transaction(|context| self.get_bearer_auth().get(context));
+        let progress = self.upload_progress.clone();
+        let (request, _files) = self.into_request_and_files(token);
 
-        let request = self.to_request(token);
-
-        let result = api_fetch().fetch(request.clone()).await;
+        let result = api_fetch()
+            .fetch_with_progress(request.clone(), progress)
+            .await;
 
         RequestResponse::new(request, result)
     }

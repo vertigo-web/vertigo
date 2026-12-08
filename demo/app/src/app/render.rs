@@ -10,7 +10,7 @@ use super::{
     fetch::FetchDemo, game_input::GameInputDemo, game_of_life::GameOfLife,
     github_explorer::GitHubExplorer, home::Home, image::ImageDemo, input::MyInput,
     js_api_access::JsApiAccess, lazy_list::LazyList, list::ListDemo, paint::PaintDemo,
-    route::Route, styling::Styling, sudoku::Sudoku, svg::SvgDemo, webgl::WebGlDemo,
+    route::Route, styling::Styling, sudoku::Sudoku, svg::SvgDemo, upload::Upload, webgl::WebGlDemo,
     webgpu::WebGpuDemo, ws_collection::WsCollectionDemo,
 };
 
@@ -148,6 +148,7 @@ pub fn render(state: &app::State) -> DomNode {
             }
             Route::Fetch => dom! { <FetchDemo /> },
             Route::DropFile => dom! { <DropFiles /> },
+            Route::Upload => dom! { <Upload /> },
             Route::Driver => dom! { <DriverDemo /> },
             Route::JsApiAccess => dom! { <JsApiAccess /> },
             Route::List => dom! { <ListDemo /> },

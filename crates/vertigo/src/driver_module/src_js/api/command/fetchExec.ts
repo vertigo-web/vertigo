@@ -2,6 +2,8 @@ import { JsJsonType, parseJson, stringifyJson } from "../../jsjson";
 import { ModuleControllerType } from "../../wasm_init";
 import { ExportType } from "../../wasm_module";
 import { CallbackId } from "../types";
+import type { BrowserFiles, FormPart } from "./files";
+import { formData, sendWithProgress } from "./upload";
 
 export interface FetchRequestType {
     method: string,
@@ -10,6 +12,10 @@ export interface FetchRequestType {
     body: 'None' | {
         Data: {
             data: JsJsonType
+        }
+    } | {
+        Form: {
+            parts: Array<FormPart>
         }
     }
 }
@@ -41,9 +47,13 @@ const getHeaders = (headers: Array<{ k: string, v: string }>): Record<string, st
     return result;
 };
 
-const getBodyString = (body: FetchRequestType['body']): string | undefined => {
+const getBody = (body: FetchRequestType['body'], files: BrowserFiles): string | FormData | undefined => {
     if (body === 'None') {
         return undefined;
+    }
+
+    if ('Form' in body) {
+        return formData(body.Form.parts, (id) => files.get(id));
     }
 
     return stringifyJson(body.Data.data);
@@ -96,7 +106,9 @@ const processResponse = async (response: Response): Promise<FetchResponseType> =
 export const fetchExec = async (
     getWasm: () => ModuleControllerType<ExportType>,
     callback_id: CallbackId,
-    request: FetchRequestType
+    request: FetchRequestType,
+    progress_id: CallbackId | null,
+    files: BrowserFiles,
 ): Promise<void> => {
     const wasm = getWasm();
 
@@ -110,13 +122,26 @@ export const fetchExec = async (
     };
 
     try {
-        const response = await fetch(request.url, {
-            method: request.method,
-            headers: getHeaders(request.headers),
-            body: getBodyString(request.body),
-        });
+        const body = getBody(request.body, files);
 
-        send(await processResponse(response));
+        if (progress_id === null) {
+            const response = await fetch(request.url, {
+                method: request.method,
+                headers: getHeaders(request.headers),
+                body,
+            });
+
+            send(await processResponse(response));
+            return;
+        }
+
+        // How much of the body has gone, which only `XMLHttpRequest` tells
+        const answer = await sendWithProgress(request.method, request.url, request.headers, body, (value) => {
+            wasm.wasmCommand({ CallbackCall: { callback_id: progress_id, value } });
+        });
+        send('error' in answer
+            ? { Err: { message: answer.error } }
+            : { Ok: { status: answer.status, response: decodeBody(answer.contentType, answer.text) } });
     } catch (err) {
         console.error('fetch error (1)', err);
         const responseMessage = new String(err).toString();

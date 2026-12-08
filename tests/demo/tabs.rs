@@ -40,6 +40,7 @@ pub const TABS: &[&str] = &[
     "Chat",
     "Fetch",
     "Drop File",
+    "Upload",
     "Driver",
     "JS Api Access",
     "List",
@@ -1622,6 +1623,46 @@ pub async fn drop_file(ctx: &Ctx) -> Result<()> {
     ctx.wait_for_text("No files yet").await
 }
 
+/// A file sent in slices, as forms: its content stays in the browser, the wasm reads only its
+/// name and size, and each slice reaches the demo server whole - the sum of its bytes says so.
+/// The browser tells how the slices go up.
+pub async fn upload(ctx: &Ctx) -> Result<()> {
+    open(ctx, "Upload", "Pick a file, then send it.").await?;
+
+    // Over two slices of 128 KB, so the last one is shorter
+    let bytes: Vec<u8> = (0..300_000u32).map(|i| (i * 7 % 251) as u8).collect();
+    let sum = bytes
+        .iter()
+        .fold(0u32, |sum, byte| sum.wrapping_add(u32::from(*byte)));
+    let file = Fixture::write(
+        &ctx.env.work_dir.join("files"),
+        "vertigo-demo-upload.bin",
+        &bytes,
+    )?;
+
+    ctx.find(By::Css("input[type=file]"))
+        .await
+        .context("the file input")?
+        .send_keys(file.path.display().to_string())
+        .await
+        .context("picking the file failed")?;
+    click_by_text(ctx, "button", "Send in slices").await?;
+
+    ctx.wait_for_text(&format!(
+        "Sent vertigo-demo-upload.bin: 300000 bytes in 3 slices, sum {sum}"
+    ))
+    .await?;
+
+    let events = ctx
+        .js("return [...document.querySelectorAll('p')].find(p => p.textContent.startsWith('Progress events:'))?.textContent")
+        .await?;
+    ensure!(
+        events.as_str() != Some("Progress events: 0"),
+        "no progress of the upload was told: {events}"
+    );
+    Ok(())
+}
+
 /// A file on disk for the upload to pick up, removed when the test is done with it.
 struct Fixture {
     name: String,
@@ -1630,7 +1671,8 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn write(dir: &std::path::Path, name: &str, contents: &str) -> Result<Fixture> {
+    fn write(dir: &std::path::Path, name: &str, contents: impl AsRef<[u8]>) -> Result<Fixture> {
+        let contents = contents.as_ref();
         std::fs::create_dir_all(dir)
             .with_context(|| format!("could not create {}", dir.display()))?;
         let path = dir.join(name);

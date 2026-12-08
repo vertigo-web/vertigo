@@ -18,6 +18,7 @@ pub enum Route {
     Chat,
     Fetch,
     DropFile,
+    Upload,
     Driver,
     JsApiAccess,
     List,
@@ -50,6 +51,7 @@ impl Route {
         Self::Chat,
         Self::Fetch,
         Self::DropFile,
+        Self::Upload,
         Self::Driver,
         Self::JsApiAccess,
         Self::List,
@@ -116,6 +118,9 @@ impl Route {
             Self::DropFile => {
                 "Files by drag-and-drop or by a file input, both arriving as a DropFileEvent."
             }
+            Self::Upload => {
+                "A file sent in slices, as forms, its content staying in the browser, with progress."
+            }
             Self::Driver => {
                 "get_driver(): cookies, the timezone, a random number, history and the router."
             }
@@ -159,6 +164,7 @@ impl Route {
             Self::Chat => "/chat",
             Self::Fetch => "/fetch",
             Self::DropFile => "/drop-file",
+            Self::Upload => "/upload",
             Self::Driver => "/driver",
             Self::JsApiAccess => "/js-api-access",
             Self::List => "/list",
@@ -187,6 +193,7 @@ impl Route {
             "/chat" => Self::Chat,
             "/fetch" => Self::Fetch,
             "/drop-file" => Self::DropFile,
+            "/upload" => Self::Upload,
             "/driver" => Self::Driver,
             "/js-api-access" => Self::JsApiAccess,
             "/list" => Self::List,
@@ -215,6 +222,7 @@ impl Route {
             Self::Chat => "Chat",
             Self::Fetch => "Fetch",
             Self::DropFile => "Drop File",
+            Self::Upload => "Upload",
             Self::Driver => "Driver",
             Self::JsApiAccess => "JS Api Access",
             Self::List => "List",

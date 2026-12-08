@@ -7,6 +7,7 @@ edition.workspace = true
 # Without `http2` and `cookies`, like vertigo-cli (h2 0.3, RUSTSEC-2026-0258; cookie 0.16,
 # RUSTSEC-2026-0594)
 actix-web = { version = "4", default-features = false, features = ["macros", "compress-brotli", "compress-gzip", "compress-zstd", "unicode", "compat", "ws"] }
+actix-multipart = { version = "0.8", default-features = false }
 actix-ws = "0.4"
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }

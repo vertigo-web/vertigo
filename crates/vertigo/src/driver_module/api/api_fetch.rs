@@ -1,10 +1,13 @@
 use std::rc::Rc;
 use vertigo_macro::store;
 
-use super::{CallbackStore, api_browser_command};
+use super::{CallbackStore, api_browser_command, api_callbacks};
 #[cfg(test)]
 use crate::dev::ValueMut;
-use crate::dev::{CallbackId, FutureBox, SsrFetchRequest, SsrFetchResponse};
+use crate::{
+    JsJson,
+    dev::{CallbackId, FutureBox, SsrFetchRequest, SsrFetchResponse},
+};
 
 #[store]
 pub fn api_fetch() -> Rc<ApiFetch> {
@@ -39,6 +42,16 @@ impl ApiFetch {
     }
 
     pub async fn fetch(&self, request: SsrFetchRequest) -> SsrFetchResponse {
+        self.fetch_with_progress(request, None).await
+    }
+
+    /// [`Self::fetch`], telling `progress` how much of the body the browser has sent, while it
+    /// sends it, as an [`UploadProgress`](crate::UploadProgress) in JSON.
+    pub async fn fetch_with_progress(
+        &self,
+        request: SsrFetchRequest,
+        progress: Option<Rc<dyn Fn(JsJson)>>,
+    ) -> SsrFetchResponse {
         #[cfg(test)]
         if let Some(handler) = self.mock_handler.get() {
             return handler(request);
@@ -50,7 +63,15 @@ impl ApiFetch {
             sender.publish(response);
         });
 
-        api_browser_command().fetch_exec(request, callback);
+        // Registered until the response comes, when nothing more is sent
+        let progress = progress.map(|progress| {
+            api_callbacks().register(move |value| {
+                progress(value);
+                JsJson::Null
+            })
+        });
+
+        api_browser_command().fetch_exec(request, callback, progress.as_ref().map(|(id, _)| *id));
 
         receiver.await
     }

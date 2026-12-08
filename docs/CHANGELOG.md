@@ -7,6 +7,19 @@
 
 * vertigo-testing: `Server::start_with` serves a build together with endpoints of the suite's
   own, f. ex. where a form of the app posts, or a stand-in for a service.
+* `DomElementRef::files`: the files picked into a file input, also before the app took over
+  the page, as `BrowserFile` handles - their content stays in the browser, not in the wasm.
+* `FormBody` and `RequestBuilder::body_form`: a `multipart/form-data` body of text fields and
+  files, whole or in slices (`FormBody::file_slice`), which the browser puts together - so a file
+  of gigabytes can go up, f. ex. in slices small enough for a proxy. During SSR such a request
+  fails.
+* `RequestBuilder::on_upload_progress`: how much of the body the browser has sent, as
+  `UploadProgress`, while it sends it.
+* The demo has the tab "Upload", sending a file in slices to its server.
+
+### Changed
+
+* `RequestBody` has the variant `Form`, so a `match` over it needs an arm for it.
 
 ## 0.15.1 - 2026-12-06
 

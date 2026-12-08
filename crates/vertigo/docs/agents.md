@@ -271,6 +271,12 @@ task runner, and they also work during server-side rendering.
 - **JSON types**: `#[derive(AutoJsJson)]`, not serde.
 - **Text**, f. ex. a Markdown file from `include_static!`: a body that isn't JSON comes to the
   callback as [`ResponseBody::Text`](crate::ResponseBody).
+- **Files**, f. ex. an upload: not `on_change_file`, which reads the whole file into the wasm.
+  [`DomElementRef::files`](crate::DomElementRef::files) gives handles to the files picked in
+  an `<input type="file">`, their content staying in the browser, and a
+  [`FormBody`](crate::FormBody) sends them, whole or in slices, with
+  [`RequestBuilder::body_form`](crate::RequestBuilder::body_form) and
+  [`on_upload_progress`](crate::RequestBuilder::on_upload_progress) for a progress bar.
 
 ```rust
 use vertigo::{AutoJsJson, LazyCache, RequestBuilder, bind_spawn, dom, store};

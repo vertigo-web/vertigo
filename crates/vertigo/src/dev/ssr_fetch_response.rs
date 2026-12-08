@@ -7,7 +7,15 @@ use crate::{FetchMethod, JsJson};
 #[derive(AutoJsJson, Debug, Hash, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SsrFetchRequestBody {
     None,
-    Data { data: JsJson },
+    Data {
+        data: JsJson,
+    },
+    /// The parts of a `multipart/form-data` body, which the browser puts together, see
+    /// [`FormBody`](crate::FormBody). JSON here, so that only an app sending forms carries the
+    /// code writing their parts.
+    Form {
+        parts: JsJson,
+    },
 }
 
 #[derive(AutoJsJson, Debug, Hash, Clone, PartialEq, Eq, PartialOrd, Ord)]

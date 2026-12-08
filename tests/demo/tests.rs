@@ -65,6 +65,7 @@ async fn demo(ctx: Ctx) -> Result<()> {
     step!("Chat", tabs::chat(&ctx));
     step!("Fetch", tabs::fetch(&ctx));
     step!("Drop File", tabs::drop_file(&ctx));
+    step!("Upload", tabs::upload(&ctx));
     step!("Driver", tabs::driver(&ctx));
     step!("JS Api Access", tabs::js_api_access(&ctx));
     step!("List", tabs::list(&ctx));
@@ -96,6 +97,10 @@ async fn demo(ctx: Ctx) -> Result<()> {
     step!(
         "the check that hydration keeps what the visitor did",
         ssr::hydration_keeps_state(&ctx)
+    );
+    step!(
+        "the check that hydration keeps the files picked before the app started",
+        ssr::hydration_keeps_picked_files(&ctx)
     );
     step!("the SSR fetch cache check", ssr::fetch_cache(&ctx));
     step!(

@@ -21,6 +21,7 @@ mod state;
 mod styling;
 mod sudoku;
 mod svg;
+mod upload;
 mod webgl;
 mod webgpu;
 mod ws_collection;
