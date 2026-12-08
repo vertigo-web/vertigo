@@ -46,6 +46,10 @@
   `JSON.parse` reads it.
 * docs.rs left out what vertigo's features add, f. ex. the `JsJson` of `chrono` and
   `rust_decimal`. It builds the docs with all of them.
+* What a visitor typed into an input or clicked on a checkbox before the app started was gone
+  once it had: hydration took the input over, and the app set its `value` and `checked` again
+  to what the server had rendered. An input whose attribute the app sets as it already is keeps
+  what the visitor did with it.
 
 ## 0.15.1 - 2026-12-06
 

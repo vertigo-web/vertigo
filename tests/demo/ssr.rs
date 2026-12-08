@@ -8,7 +8,7 @@ use vertigo_testing::{prelude::*, thirtyfour::WebElement};
 
 use crate::{
     Ctx,
-    helpers::{check_eq, click_by_text, find_all},
+    helpers::{check_eq, click_by_text},
     tabs::row_button,
 };
 
@@ -44,8 +44,12 @@ pub async fn hydration(ctx: &Ctx) -> Result<()> {
 
     // The two fields carry the same values the server sent, in the order the *browser* asks
     // for. Hydration that paired nodes up by position and stopped there would leave these the
-    // way they arrived, which is the other way round.
-    let fields = find_all(ctx, "input").await?;
+    // way they arrived, which is the other way round. They're the fields beside the marker: the
+    // page has fields of `HydrationKeepsState` too.
+    let fields = ctx
+        .find_all(By::XPath("//div[div='Rendered by: browser']/input"))
+        .await
+        .context("looking for the fields of SsrTest failed")?;
     check_eq(
         read_values(&fields).await?,
         ["field two", "field one"],
@@ -147,11 +151,13 @@ pub async fn hydration_is_complete(ctx: &Ctx) -> Result<()> {
 /// Hydration adopts the nodes the server rendered rather than building new ones, which is what
 /// keeps the state the browser gave them. Taking an adopted node out of the document and putting
 /// it back, even right where it was, drops that state: the field loses its focus, the frame
-/// loads again. So does setting an iframe's `srcdoc` to the value it already has.
+/// loads again. So does setting an iframe's `srcdoc` to the value it already has, and the
+/// `value` or `checked` of a field to what the server rendered.
 ///
-/// The visitor is a script that runs in every new document before the page's own, and clicks
-/// into the field once the document is parsed. The app can't have started by then: its wasm is
-/// only requested by the page's script, and arrives in a later task.
+/// The visitor is a script that runs in every new document before the page's own: once the
+/// document is parsed it types into a field and clicks two checkboxes, and then into the
+/// textarea. The app can't have started by then: its wasm is only requested by the page's
+/// script, and arrives in a later task.
 pub async fn hydration_keeps_state(ctx: &Ctx) -> Result<()> {
     println!("  -> SSR hydration keeps what the visitor did");
 
@@ -180,7 +186,9 @@ pub async fn hydration_keeps_state(ctx: &Ctx) -> Result<()> {
     checked
 }
 
-/// Clicks into the field once the page is parsed, and notes whether the app had started by then.
+/// Types into the field with the `value` from the server, unchecks the checkbox the server
+/// checked and checks the other one, then clicks into the textarea, once the page is parsed, and
+/// notes whether the app had started by then.
 ///
 /// It also notes how far the frame is from the field: the page shouldn't move when the app
 /// starts.
@@ -191,12 +199,26 @@ const VISITOR: &str = r#"
             return field.nextElementSibling.getBoundingClientRect().left - field.getBoundingClientRect().right;
         };
         document.addEventListener('DOMContentLoaded', () => {
+            const field = (name) => document.querySelector(`input[name="${name}"]`);
+            field('text-from-server').value = 'Typed before the app started';
+            field('checked-by-server').checked = false;
+            field('unchecked-by-server').checked = true;
             document.querySelector('textarea[placeholder="Click here before the app starts"]').focus();
             window.visitorWasFirst = window.__vertigo_hydration === undefined
                 && document.activeElement.tagName === 'TEXTAREA';
             window.fieldToFrameBefore = fieldToFrame();
         });
     }
+"#;
+
+/// What the fields the visitor changed show: the text of one, whether the others are checked.
+const FIELDS: &str = r#"
+    const field = (name) => document.querySelector(`input[name="${name}"]`);
+    return {
+        "text-from-server": field('text-from-server').value,
+        "checked-by-server": field('checked-by-server').checked,
+        "unchecked-by-server": field('unchecked-by-server').checked,
+    };
 "#;
 
 async fn check_state_kept(ctx: &Ctx) -> Result<()> {
@@ -216,6 +238,18 @@ async fn check_state_kept(ctx: &Ctx) -> Result<()> {
         ctx.js("return document.activeElement.tagName").await?,
         json!("TEXTAREA"),
         "hydration took the focus away from the field the visitor had clicked into",
+    )?;
+
+    // The app gives the fields the `value` and `checked` the server rendered, and what the
+    // visitor typed and clicked stays
+    check_eq(
+        ctx.js(FIELDS).await?,
+        json!({
+            "text-from-server": "Typed before the app started",
+            "checked-by-server": false,
+            "unchecked-by-server": true,
+        }),
+        "hydration put back over what the visitor did with the fields what the server rendered",
     )?;
 
     // Whitespace between them in the server's HTML is a space on the page until hydration
