@@ -10,6 +10,8 @@ mod serialize;
 mod serialize_chrono;
 #[cfg(feature = "rust_decimal")]
 mod serialize_rust_decimal;
+#[cfg(feature = "serde_json")]
+mod serialize_serde_json;
 
 pub use js_json_context::JsJsonContext;
 pub use js_json_list_decoder::JsJsonListDecoder;

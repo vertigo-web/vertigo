@@ -1,90 +1,13 @@
 use actix_web::http::Method;
-use serde_json::{Map, Number, Value};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use vertigo::{
-    JsJson, JsJsonNumber,
+    JsJson,
     dev::{SsrFetchRequest, SsrFetchRequestBody, SsrFetchResponse, SsrFetchResponseContent},
 };
 
 use super::fetch_url::{FetchTarget, SSR_FETCH_HEADER};
 use crate::serve::http_client::http_client;
-
-pub(crate) fn convert_to_jsjson(value: Value) -> JsJson {
-    match value {
-        Value::Bool(true) => JsJson::True,
-        Value::Bool(false) => JsJson::False,
-        Value::Null => JsJson::Null,
-        Value::Number(value) => {
-            if let Some(value) = value.as_f64() {
-                return JsJson::Number(JsJsonNumber(value));
-            }
-
-            if let Some(value) = value.as_i64() {
-                return JsJson::Number(JsJsonNumber(value as f64));
-            }
-
-            if let Some(value) = value.as_u64() {
-                return JsJson::Number(JsJsonNumber(value as f64));
-            }
-
-            log::error!("Unreachable in convert_to_jsjson, value: {value}");
-            JsJson::Number(JsJsonNumber(0.0))
-        }
-        Value::String(value) => JsJson::String(value),
-        Value::Array(list) => {
-            JsJson::List(list.into_iter().map(convert_to_jsjson).collect::<Vec<_>>())
-        }
-        Value::Object(object) => {
-            let mut result = vertigo::JsObject::new();
-
-            for (prop_name, prop_value) in object {
-                result.insert(prop_name, convert_to_jsjson(prop_value));
-            }
-
-            JsJson::Object(result)
-        }
-    }
-}
-
-fn convert_to_serde_value(value: JsJson) -> Value {
-    match value {
-        JsJson::True => Value::Bool(true),
-        JsJson::False => Value::Bool(false),
-        JsJson::Null => Value::Null,
-        JsJson::Undefined => Value::Null, // JSON doesn't have undefined, use null
-        JsJson::Number(JsJsonNumber(value)) => {
-            let Some(n) = Number::from_f64(value) else {
-                log::error!("Invalid float in convert_to_serde_value: {value}");
-                return Value::Null;
-            };
-            Value::Number(n)
-        }
-        JsJson::String(value) => Value::String(value),
-        JsJson::List(list) => {
-            let list = list
-                .into_iter()
-                .map(convert_to_serde_value)
-                .collect::<Vec<_>>();
-            Value::Array(list)
-        }
-        JsJson::Object(object) => {
-            let mut map = Map::new();
-
-            for (prop_name, prop_value) in object {
-                map.insert(prop_name, convert_to_serde_value(prop_value));
-            }
-
-            Value::Object(map)
-        }
-        JsJson::Vec(data) => {
-            let list = data
-                .into_iter()
-                .map(|byte| Value::Number(Number::from(byte)))
-                .collect();
-            Value::Array(list)
-        }
-    }
-}
 
 /// `cookie` is the `Cookie` header of the browser request being rendered, if it had one.
 pub async fn send_request(
@@ -122,7 +45,8 @@ fn get_headers_and_body(
                 );
             }
 
-            let value = convert_to_serde_value(data);
+            // As the browser sends it: `5`, not `5.0`, which a server reading an integer refuses
+            let value = Value::from(data);
             let json_str = serde_json::to_string(&value)
                 .inspect_err(|err| log::error!("Error serializing body: {err}"))
                 .unwrap_or_default();
@@ -245,7 +169,7 @@ fn decode_body(content_type: Option<&str>, buffer: &[u8]) -> SsrFetchResponseCon
     }
 
     match serde_json::from_slice::<Value>(buffer) {
-        Ok(json) => SsrFetchResponseContent::Json(convert_to_jsjson(json)),
+        Ok(json) => SsrFetchResponseContent::Json(JsJson::from(json)),
         Err(_) => SsrFetchResponseContent::Text(String::from_utf8_lossy(buffer).into()),
     }
 }
@@ -253,10 +177,10 @@ fn decode_body(content_type: Option<&str>, buffer: &[u8]) -> SsrFetchResponseCon
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use vertigo::{JsJson, dev::SsrFetchResponseContent};
+    use vertigo::{JsJson, JsJsonNumber, JsObject, dev::SsrFetchResponseContent};
 
     use super::decode_body;
-    use super::{FetchTarget, request_headers, send_request};
+    use super::{BodyToSend, FetchTarget, get_headers_and_body, request_headers, send_request};
     use vertigo::{
         FetchMethod,
         dev::{SsrFetchRequest, SsrFetchRequestBody, SsrFetchResponse},
@@ -276,6 +200,28 @@ mod tests {
             SsrFetchResponseContent::Json(json) => json,
             SsrFetchResponseContent::Text(text) => panic!("expected json, got text: {text:?}"),
         }
+    }
+
+    /// A server reading an integer refuses `5.0`, and the browser sends `5`.
+    #[test]
+    fn a_body_goes_as_the_browser_sends_it() {
+        let mut object = JsObject::new();
+        object.insert("id".to_string(), JsJson::Number(JsJsonNumber(5.0)));
+        object.insert("note".to_string(), JsJson::Undefined);
+        let body = SsrFetchRequestBody::Data {
+            data: JsJson::Object(object),
+        };
+
+        let (headers, body) = get_headers_and_body(BTreeMap::new(), &body);
+
+        let BodyToSend::String(body) = body else {
+            panic!("expected a body");
+        };
+        assert_eq!(body, r#"{"id":5}"#);
+        assert_eq!(
+            headers.get("content-type").map(String::as_str),
+            Some("application/json; charset=utf-8")
+        );
     }
 
     /// Nothing is sent: the request would go to an address that nothing listens on.
@@ -301,6 +247,16 @@ mod tests {
             SsrFetchResponse::Err { message } => assert!(message.contains("browser"), "{message}"),
             SsrFetchResponse::Ok { status, .. } => panic!("sent, with status {status}"),
         }
+    }
+
+    /// A number reads as `JSON.parse` reads it, and as rustc reads a literal. Without serde_json's
+    /// `float_roundtrip` this one came out as `380.268`, the `f64` next to it.
+    #[test]
+    fn a_number_is_read_as_the_browser_reads_it() {
+        assert_eq!(
+            json(decode_body(Some("application/json"), b"380.26800000000003")),
+            JsJson::Number(JsJsonNumber(380.268_000_000_000_03))
+        );
     }
 
     #[test]

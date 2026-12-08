@@ -23,6 +23,9 @@
   app running comes from the server `hidden` and shows up in the browser, and a stand-in for a
   browser without JavaScript the other way round. The page from the server keeps the same nodes,
   so hydration takes it over.
+* With the feature `serde_json`: `From<serde_json::Value> for JsJson` and back, as the browser
+  parses JSON and sends it, f. ex. to test that a type shared with a server on serde reads and
+  writes the same JSON on both sides.
 
 ### Changed
 
@@ -34,6 +37,15 @@
   over 256 KB, f. ex. a form with a photo, with `413`. It streams the body through as it comes. A
   request with a body has no time limit there any more, as it lasts as long as the browser takes
   to send it.
+* vertigo-cli: a JSON body of a request the app sent during SSR had its whole numbers as `5.0`,
+  which a server reading an integer refuses, and its `undefined` fields as `null`. It goes as the
+  browser sends it, `5` and without the field.
+* vertigo-cli: a number of 17 digits in a JSON response fetched during SSR, f. ex.
+  `380.26800000000003`, came to the app about one time in nine as the `f64` next to it
+  (`380.268`): not what the browser's own fetch gives, and what the app sent back. It's read as
+  `JSON.parse` reads it.
+* docs.rs left out what vertigo's features add, f. ex. the `JsJson` of `chrono` and
+  `rust_decimal`. It builds the docs with all of them.
 
 ## 0.15.1 - 2026-12-06
 

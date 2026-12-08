@@ -2,8 +2,6 @@ use std::{collections::HashMap, sync::Arc};
 
 use vertigo::JsJson;
 
-use super::html::convert_to_jsjson;
-
 #[derive(Clone)]
 pub struct RequestState {
     pub url: String,
@@ -33,8 +31,8 @@ impl RequestState {
     /// is empty or isn't JSON.
     pub fn cookie_json(&self, name: &str) -> JsJson {
         match self.cookies.get(name) {
-            Some(value) if !value.is_empty() => serde_json::from_str(value)
-                .map(convert_to_jsjson)
+            Some(value) if !value.is_empty() => serde_json::from_str::<serde_json::Value>(value)
+                .map(JsJson::from)
                 .unwrap_or(JsJson::Null),
             _ => JsJson::Null,
         }
