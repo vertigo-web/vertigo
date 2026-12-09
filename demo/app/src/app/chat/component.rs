@@ -1,4 +1,4 @@
-use vertigo::{DomNode, KeyDownEvent, bind, component, css, dom, render::render_list};
+use vertigo::{DomNode, KeyboardEvent, bind, component, css, dom, render::render_list};
 
 use super::state::ChatState;
 
@@ -73,8 +73,8 @@ pub fn render_input_text(state: &ChatState) -> DomNode {
         state.submit();
     });
 
-    let on_key_down = bind!(state, |key: KeyDownEvent| {
-        if key.code == "Enter" {
+    let on_key_down = bind!(state, |key: KeyboardEvent| {
+        if key.key == "Enter" && !key.is_composing {
             state.submit();
             return true;
         }

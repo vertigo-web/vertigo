@@ -57,8 +57,9 @@ pub struct KeyboardEvent {
     /// A press repeated by the key held down, not the first one. Never in a key-up.
     pub repeat: bool,
     /// A key of an input method writing, f. ex., Japanese or Chinese: Enter confirming a word
-    /// it composed, or a letter on its way into one. Not the key itself, so a field acting on
-    /// Enter leaves it to the input method:
+    /// it composed, or a letter on its way into one. It's the input method's, not the field's, so
+    /// a field acting on Enter leaves it alone. The key-up of that Enter comes after the
+    /// composition ended, without it, so act on Enter in a key-down:
     ///
     /// ```rust
     /// use vertigo::{KeyboardEvent, dom};
