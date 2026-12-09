@@ -45,6 +45,7 @@ type ExecType
             callback: CallbackId,
             request: FetchRequestType,
             progress: CallbackId | null,
+            idle_timeout: number | null,
         }
     }
     | {
@@ -330,7 +331,7 @@ export class Api {
         switch (command) {
             case 'FetchExec':
                 // It hands wasm its errors too.
-                void fetchExec(this.getWasm, params.callback, params.request, params.progress, this.files);
+                void fetchExec(this.getWasm, params.callback, params.request, params.progress, params.idle_timeout, this.files);
                 return null;
 
             case 'FilesOf':

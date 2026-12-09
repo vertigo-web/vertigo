@@ -239,6 +239,7 @@ impl ServerState {
                     request,
                     callback,
                     progress: _,
+                    idle_timeout: _,
                 } => {
                     sender
                         .send(Message::FetchRequest { callback, request })

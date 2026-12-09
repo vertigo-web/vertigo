@@ -277,6 +277,8 @@ task runner, and they also work during server-side rendering.
   [`FormBody`](crate::FormBody) sends them, whole or in slices, with
   [`RequestBuilder::body_form`](crate::RequestBuilder::body_form) and
   [`on_upload_progress`](crate::RequestBuilder::on_upload_progress) for a progress bar.
+  [`idle_timeout`](crate::RequestBuilder::idle_timeout) gives such a request up when its
+  connection goes silent, which the browser alone doesn't.
 
 ```rust
 use vertigo::{AutoJsJson, LazyCache, RequestBuilder, bind_spawn, dom, store};

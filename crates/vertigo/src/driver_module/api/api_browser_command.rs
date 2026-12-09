@@ -68,11 +68,13 @@ impl CommandForBrowserApi {
         request: SsrFetchRequest,
         callback: CallbackId,
         progress: Option<CallbackId>,
+        idle_timeout: Option<u32>,
     ) {
         exec_command(CommandForBrowser::FetchExec {
             request,
             callback,
             progress,
+            idle_timeout,
         });
     }
 

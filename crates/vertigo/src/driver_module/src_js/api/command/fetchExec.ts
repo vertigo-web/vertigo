@@ -3,7 +3,7 @@ import { ModuleControllerType } from "../../wasm_init";
 import { ExportType } from "../../wasm_module";
 import { CallbackId } from "../types";
 import type { BrowserFiles, FormPart } from "./files";
-import { formData, sendWithProgress } from "./upload";
+import { formData, sendWithProgress, UploadProgress } from "./upload";
 
 export interface FetchRequestType {
     method: string,
@@ -108,6 +108,7 @@ export const fetchExec = async (
     callback_id: CallbackId,
     request: FetchRequestType,
     progress_id: CallbackId | null,
+    idle_timeout: number | null,
     files: BrowserFiles,
 ): Promise<void> => {
     const wasm = getWasm();
@@ -124,7 +125,7 @@ export const fetchExec = async (
     try {
         const body = getBody(request.body, files);
 
-        if (progress_id === null) {
+        if (progress_id === null && idle_timeout === null) {
             const response = await fetch(request.url, {
                 method: request.method,
                 headers: getHeaders(request.headers),
@@ -135,10 +136,14 @@ export const fetchExec = async (
             return;
         }
 
-        // How much of the body has gone, which only `XMLHttpRequest` tells
-        const answer = await sendWithProgress(request.method, request.url, request.headers, body, (value) => {
+        // How much of the body has gone, and that nothing moves any more, which only
+        // `XMLHttpRequest` tells
+        const progress = progress_id === null ? null : (value: UploadProgress) => {
             wasm.wasmCommand({ CallbackCall: { callback_id: progress_id, value } });
-        });
+        };
+        const answer = await sendWithProgress(
+            request.method, request.url, request.headers, body, progress, idle_timeout,
+        );
         send('error' in answer
             ? { Err: { message: answer.error } }
             : { Ok: { status: answer.status, response: decodeBody(answer.contentType, answer.text) } });

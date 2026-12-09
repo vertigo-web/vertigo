@@ -15,6 +15,9 @@
   fails.
 * `RequestBuilder::on_upload_progress`: how much of the body the browser has sent, as
   `UploadProgress`, while it sends it.
+* `RequestBuilder::idle_timeout`: gives a request up when no byte of its body goes up and no byte
+  of the answer comes for so long, f. ex. an upload whose connection went silent, which the
+  browser alone may wait on for many minutes.
 * The demo has the tab "Upload", sending a file in slices to its server.
 
 ### Changed
