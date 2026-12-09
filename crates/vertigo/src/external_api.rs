@@ -47,34 +47,55 @@ pub mod safe_wrappers {
         struct_mut::HashMapMut,
     };
 
+    #[cfg(test)]
+    use crate::struct_mut::{ValueMut, VecMut};
+
     pub fn safe_panic_message(_long_ptr: LongPtr) {}
 
     pub fn safe_dom_bulk_update(_commands: &[u8]) {}
 
+    /// Env the tests pretend the server passed to the app (`Driver::env`).
     #[cfg(test)]
-    thread_local! {
-        /// Env the tests pretend the server passed to the app (`Driver::env`).
-        pub static TEST_ENV: std::cell::RefCell<std::collections::HashMap<String, String>> =
-            Default::default();
+    #[store]
+    pub fn test_env() -> Rc<HashMapMut<String, String>> {
+        Rc::default()
+    }
 
-        /// Responses the tests pretend the server fetched while rendering the page
-        /// (`data-fetch-cache`, an encoded `SsrFetchCache`).
-        pub static TEST_FETCH_CACHE: std::cell::RefCell<Option<String>> = Default::default();
+    /// Responses the tests pretend the server fetched while rendering the page
+    /// (`data-fetch-cache`, an encoded `SsrFetchCache`).
+    #[cfg(test)]
+    #[store]
+    pub fn test_fetch_cache() -> Rc<ValueMut<Option<String>>> {
+        Rc::default()
+    }
 
-        /// Whether the tests pretend to run in the browser (`Driver::is_browser`), not on the
-        /// server as by default.
-        pub static TEST_BROWSER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether the tests pretend to run in the browser (`Driver::is_browser`), not on the
+    /// server as by default.
+    #[cfg(test)]
+    #[store]
+    pub fn test_browser() -> Rc<ValueMut<bool>> {
+        Rc::default()
+    }
 
-        /// The calls of `vertigo::audio` the browser got, in order.
-        pub static TEST_AUDIO: std::cell::RefCell<Vec<crate::dev::command::AudioOp>> =
-            Default::default();
+    /// The calls of `vertigo::audio` the browser got, in order.
+    #[cfg(test)]
+    #[store]
+    pub fn test_audio() -> Rc<VecMut<crate::dev::command::AudioOp>> {
+        Rc::default()
+    }
 
-        /// The files the tests pretend were picked into a file input (`DomElementRef::files`).
-        pub static TEST_FILES: std::cell::RefCell<Vec<browser_response::FileInfo>> =
-            Default::default();
+    /// The files the tests pretend were picked into a file input (`DomElementRef::files`).
+    #[cfg(test)]
+    #[store]
+    pub fn test_files() -> Rc<ValueMut<Vec<browser_response::FileInfo>>> {
+        Rc::default()
+    }
 
-        /// The files the browser was told it may forget (`BrowserFile`), in order.
-        pub static TEST_RELEASED_FILES: std::cell::RefCell<Vec<u64>> = Default::default();
+    /// The files the browser was told it may forget (`BrowserFile`), in order.
+    #[cfg(test)]
+    #[store]
+    pub fn test_released_files() -> Rc<VecMut<u64>> {
+        Rc::default()
     }
 
     /// `localStorage` off the browser, f. ex. in an app's tests on the host: a map of the
@@ -87,7 +108,7 @@ pub mod safe_wrappers {
 
     #[cfg(test)]
     fn is_browser() -> bool {
-        TEST_BROWSER.get()
+        test_browser().get()
     }
 
     #[cfg(not(test))]
@@ -97,7 +118,7 @@ pub mod safe_wrappers {
 
     #[cfg(test)]
     fn audio(op: crate::dev::command::AudioOp) {
-        TEST_AUDIO.with(|calls| calls.borrow_mut().push(op));
+        test_audio().push(op);
     }
 
     #[cfg(not(test))]
@@ -105,7 +126,7 @@ pub mod safe_wrappers {
 
     #[cfg(test)]
     fn files() -> Vec<browser_response::FileInfo> {
-        TEST_FILES.with(|files| files.borrow().clone())
+        test_files().get()
     }
 
     #[cfg(not(test))]
@@ -115,7 +136,7 @@ pub mod safe_wrappers {
 
     #[cfg(test)]
     fn file_released(id: u64) {
-        TEST_RELEASED_FILES.with(|ids| ids.borrow_mut().push(id));
+        test_released_files().push(id);
     }
 
     #[cfg(not(test))]
@@ -123,7 +144,7 @@ pub mod safe_wrappers {
 
     #[cfg(test)]
     fn env(name: &str) -> Option<String> {
-        TEST_ENV.with(|env| env.borrow().get(name).cloned())
+        test_env().get(&name.to_string())
     }
 
     #[cfg(not(test))]
@@ -133,7 +154,7 @@ pub mod safe_wrappers {
 
     #[cfg(test)]
     fn fetch_cache() -> Option<String> {
-        TEST_FETCH_CACHE.with(|cache| cache.borrow().clone())
+        test_fetch_cache().get()
     }
 
     #[cfg(not(test))]

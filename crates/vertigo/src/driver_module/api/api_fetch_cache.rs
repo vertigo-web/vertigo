@@ -89,7 +89,7 @@ pub fn ssr_fetched(url: &str, status: u32, body: crate::JsJson) {
 pub fn ssr_fetched_request(request: SsrFetchRequest, status: u32, body: crate::JsJson) {
     use crate::{
         JsJsonSerialize, dev::SsrFetchResponseContent,
-        external_api::safe_wrappers::TEST_FETCH_CACHE,
+        external_api::safe_wrappers::test_fetch_cache,
     };
     use std::collections::BTreeMap;
 
@@ -99,7 +99,5 @@ pub fn ssr_fetched_request(request: SsrFetchRequest, status: u32, body: crate::J
     };
     let cache = SsrFetchCache::new(&BTreeMap::from([(request, response)]));
 
-    TEST_FETCH_CACHE.with(|stored| {
-        *stored.borrow_mut() = Some(cache.to_json().convert_to_string());
-    });
+    test_fetch_cache().set(Some(cache.to_json().convert_to_string()));
 }

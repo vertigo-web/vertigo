@@ -4,7 +4,7 @@
 use crate::{self as vertigo, dom, dom_element};
 use crate::{
     dev::inspect::{DomDebugFragment, log_start},
-    external_api::safe_wrappers::TEST_BROWSER,
+    external_api::safe_wrappers::test_browser,
 };
 
 fn render() -> String {
@@ -22,7 +22,7 @@ fn render() -> String {
 
 #[test]
 fn the_server_hides_what_needs_the_script() {
-    TEST_BROWSER.set(false);
+    test_browser().set(false);
 
     assert_eq!(
         render(),
@@ -32,7 +32,7 @@ fn the_server_hides_what_needs_the_script() {
 
 #[test]
 fn the_browser_hides_the_stand_in() {
-    TEST_BROWSER.set(true);
+    test_browser().set(true);
 
     assert_eq!(
         render(),
