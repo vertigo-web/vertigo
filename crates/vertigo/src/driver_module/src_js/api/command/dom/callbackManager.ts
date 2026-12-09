@@ -278,6 +278,9 @@ const keyboard: Handler = (event, send) => {
             event.shiftKey,
             event.metaKey,
             event.repeat,
+            // Safari ends a composition before the key confirming it, which it gives as 229
+            // eslint-disable-next-line @typescript-eslint/no-deprecated -- in Safari nothing else tells it
+            event.isComposing || event.keyCode === 229,
         ]);
 
         if (result === true) {

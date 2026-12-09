@@ -56,6 +56,24 @@ pub struct KeyboardEvent {
     pub meta_key: bool,
     /// A press repeated by the key held down, not the first one. Never in a key-up.
     pub repeat: bool,
+    /// A key of an input method writing, f. ex., Japanese or Chinese: Enter confirming a word
+    /// it composed, or a letter on its way into one. Not the key itself, so a field acting on
+    /// Enter leaves it to the input method:
+    ///
+    /// ```rust
+    /// use vertigo::{KeyboardEvent, dom};
+    ///
+    /// let enter = |event: KeyboardEvent| {
+    ///     if event.key != "Enter" || event.is_composing {
+    ///         return false;
+    ///     }
+    ///     // send what was typed
+    ///     true
+    /// };
+    ///
+    /// dom! { <input on_key_down={enter} /> };
+    /// ```
+    pub is_composing: bool,
 }
 
 /// The older name of [`KeyboardEvent`], from when only the presses of keys were told.
