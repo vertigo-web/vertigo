@@ -62,6 +62,11 @@ fn callback(callbacks: &[(String, CallbackId)], event_name: &str) -> CallbackId 
 
 /// What the driver sends for the key A with Shift, its press repeated or not.
 fn key_a(repeat: bool) -> JsJson {
+    key_a_composing(repeat, false)
+}
+
+/// What the driver sends for the key A with Shift, also while an input method composes.
+fn key_a_composing(repeat: bool, is_composing: bool) -> JsJson {
     JsJson::List(vec![
         JsJson::String("A".to_string()),
         JsJson::String("KeyA".to_string()),
@@ -70,6 +75,7 @@ fn key_a(repeat: bool) -> JsJson {
         JsJson::True,
         JsJson::False,
         JsJson::from(repeat),
+        JsJson::from(is_composing),
     ])
 }
 
@@ -120,6 +126,25 @@ fn the_callback_gets_the_key_and_whether_its_press_repeats() {
 }
 
 #[test]
+fn the_callback_gets_whether_an_input_method_composes() {
+    let got = Rc::new(RefCell::new(Vec::new()));
+    let (_element, callbacks) = element_with_keyboard_events(&got, false);
+
+    deliver(
+        callback(&callbacks, "keydown"),
+        key_a_composing(false, true),
+    );
+    deliver(callback(&callbacks, "keydown"), key_a(false));
+
+    let composing = got
+        .borrow()
+        .iter()
+        .map(|(_, event)| event.is_composing)
+        .collect::<Vec<_>>();
+    assert_eq!(composing, [true, false]);
+}
+
+#[test]
 fn the_reply_tells_whether_the_key_was_handled() {
     for handled in [true, false] {
         let got = Rc::new(RefCell::new(Vec::new()));
@@ -137,7 +162,7 @@ fn an_event_the_listener_cant_read_is_not_handled() {
     let got = Rc::new(RefCell::new(Vec::new()));
     let (_element, callbacks) = element_with_keyboard_events(&got, true);
 
-    // Without `repeat`, as an older driver sent it
+    // Without `isComposing`, as an older driver sent it
     let JsJson::List(mut older) = key_a(false) else {
         unreachable!()
     };

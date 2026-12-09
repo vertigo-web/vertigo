@@ -90,8 +90,9 @@ take an [`AttrGroup`](crate::AttrGroup) prop.
   - `on_input`, `on_change` - the new `String` value
   - `on_change_checked` - the new `bool`
   - `on_key_down`, `on_key_up` - a [`KeyboardEvent`](crate::KeyboardEvent). Return `true` when you
-    handled the key, to stop its default action. `hook_key_down` and `hook_key_up` hear the keys
-    anywhere on the page.
+    handled the key, to stop its default action. Leave a key with `is_composing` to the input
+    method, f. ex. Enter confirming a word written in Japanese. `hook_key_down` and `hook_key_up`
+    hear the keys anywhere on the page.
   - `on_scroll` - a [`ScrollEvent`](crate::ScrollEvent): where the element's content is scrolled to.
     `hook_scroll` gets it for the page, f. ex. to show a button back to the top once it's
     scrolled.

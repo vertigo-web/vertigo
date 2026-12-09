@@ -26,10 +26,14 @@
 * With the feature `serde_json`: `From<serde_json::Value> for JsJson` and back, as the browser
   parses JSON and sends it, f. ex. to test that a type shared with a server on serde reads and
   writes the same JSON on both sides.
+* `KeyboardEvent::is_composing`: a key of an input method writing, f. ex., Japanese or Chinese,
+  such as Enter confirming a word it composed, which a field acting on Enter leaves to it.
 
 ### Changed
 
 * `RequestBody` has the variant `Form`, so a `match` over it needs an arm for it.
+* `KeyboardEvent` has the field `is_composing`, so a struct literal of it needs it, or
+  `..KeyboardEvent::default()`.
 
 ### Fixed
 

@@ -1265,6 +1265,7 @@ fn get_keyboard_event(data: JsJson) -> Result<KeyboardEvent, String> {
         let shift_key = params.get_bool("shiftKey")?;
         let meta_key = params.get_bool("metaKey")?;
         let repeat = params.get_bool("repeat")?;
+        let is_composing = params.get_bool("isComposing")?;
         params.expect_no_more()?;
 
         Ok(KeyboardEvent {
@@ -1275,6 +1276,7 @@ fn get_keyboard_event(data: JsJson) -> Result<KeyboardEvent, String> {
             shift_key,
             meta_key,
             repeat,
+            is_composing,
         })
     })
 }

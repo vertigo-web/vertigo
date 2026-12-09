@@ -434,6 +434,8 @@ class MockKeyboardEvent extends MockEvent {
     shiftKey = true;
     metaKey = false;
     repeat = true;
+    isComposing = false;
+    keyCode = 65;
 }
 
 (globalThis as any).KeyboardEvent = MockKeyboardEvent;
@@ -465,8 +467,8 @@ console.log("\n--- Test: the keys pressed and let go, on the element and on the 
     const handled = new MockKeyboardEvent();
     node.listeners[1]?.(handled as unknown as Event);
     assert(
-        JSON.stringify(sent) === JSON.stringify([['A', 'KeyA', false, false, true, false, true]]),
-        `wasm gets the key, its code, the modifiers and whether it repeats: ${JSON.stringify(sent)}`,
+        JSON.stringify(sent) === JSON.stringify([['A', 'KeyA', false, false, true, false, true, false]]),
+        `wasm gets the key, its code, the modifiers, whether it repeats and whether an input method composes: ${JSON.stringify(sent)}`,
     );
     assert(handled.defaultPrevented && handled.propagationStopped, "a key handled goes no further");
 
@@ -474,6 +476,16 @@ console.log("\n--- Test: the keys pressed and let go, on the element and on the 
     const left = new MockKeyboardEvent();
     doc.listeners[1]?.(left as unknown as Event);
     assert(!left.defaultPrevented && !left.propagationStopped, "one not handled does what it would");
+
+    sent.length = 0;
+    const composing = Object.assign(new MockKeyboardEvent(), { key: 'Enter', isComposing: true });
+    const confirming = Object.assign(new MockKeyboardEvent(), { key: 'Enter', keyCode: 229 });
+    node.listeners[0]?.(composing as unknown as Event);
+    node.listeners[0]?.(confirming as unknown as Event);
+    assert(
+        JSON.stringify(sent.map((value) => (value as unknown[])[7])) === JSON.stringify([true, true]),
+        `a key of an input method, also the one confirming it after the composition ended, as Safari gives it: ${JSON.stringify(sent)}`,
+    );
 
     manager.remove(nodes, 1, 'hook_keyup', 53);
     assert(JSON.stringify(doc.removed) === JSON.stringify(['keyup']), "and a hook comes off the document");
