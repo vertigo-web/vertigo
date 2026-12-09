@@ -7,13 +7,13 @@ use crate::{
         command::DriverDomCommand,
         inspect::{DomDebugFragment, log_start, log_take},
     },
-    external_api::safe_wrappers::TEST_BROWSER,
+    external_api::safe_wrappers::test_browser,
     transaction,
 };
 
 /// The tests draw as the browser does: the server doesn't.
 fn in_browser() {
-    TEST_BROWSER.set(true);
+    test_browser().set(true);
 }
 
 /// A dot at `x`, in a box of 100 x 100 units.

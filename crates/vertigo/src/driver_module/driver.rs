@@ -777,10 +777,10 @@ impl Driver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::external_api::safe_wrappers::TEST_ENV;
+    use crate::external_api::safe_wrappers::test_env;
 
     fn set_env(name: &str, value: &str) {
-        TEST_ENV.with(|env| env.borrow_mut().insert(name.into(), value.into()));
+        test_env().insert(name.into(), value.into());
     }
 
     #[test]

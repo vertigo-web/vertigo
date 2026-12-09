@@ -311,13 +311,13 @@ mod tests {
         JsJson, JsJsonNumber, JsJsonSerialize,
         dev::command::{AudioOp, CommandForWasm},
         driver_module::api::api_command_wasm,
-        external_api::safe_wrappers::TEST_AUDIO,
+        external_api::safe_wrappers::test_audio,
         transaction,
     };
 
     /// The calls the browser got since the last time asked.
     fn calls() -> Vec<AudioOp> {
-        TEST_AUDIO.with(|calls| calls.take())
+        test_audio().take()
     }
 
     /// The browser telling `event`, as it does.
@@ -346,7 +346,7 @@ mod tests {
     fn listened() -> Option<crate::dev::CallbackId> {
         LISTENED.with(|listened| {
             if listened.borrow().is_none() {
-                let first = TEST_AUDIO.with(|calls| calls.borrow().first().cloned());
+                let first = test_audio().map(|calls| calls.first().cloned());
                 if let Some(AudioOp::Listen { callback }) = first {
                     *listened.borrow_mut() = Some(callback);
                 }

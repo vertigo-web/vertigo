@@ -213,7 +213,7 @@ mod tests {
         dev::{SsrFetchRequestBody, SsrFetchResponse, SsrFetchResponseContent},
         dom_element,
         driver_module::api::api_fetch,
-        external_api::safe_wrappers::{TEST_FILES, TEST_RELEASED_FILES},
+        external_api::safe_wrappers::{test_files, test_released_files},
     };
 
     fn file(id: u64) -> BrowserFile {
@@ -267,22 +267,20 @@ mod tests {
 
         drop(notes);
         drop(clone);
-        assert!(!TEST_RELEASED_FILES.with(|ids| ids.borrow().contains(&42)));
+        assert!(!test_released_files().map(|ids| ids.contains(&42)));
 
         drop(form);
-        assert!(TEST_RELEASED_FILES.with(|ids| ids.borrow().contains(&42)));
+        assert!(test_released_files().map(|ids| ids.contains(&42)));
     }
 
     #[test]
     fn files_of_an_input_are_the_ones_picked() {
-        TEST_FILES.with(|files| {
-            *files.borrow_mut() = vec![FileInfo {
-                id: 3,
-                name: "Zażółć gęślą jaźń.pdf".to_string(),
-                size: 1_500_000_000,
-                mime: "application/pdf".to_string(),
-            }]
-        });
+        test_files().set(vec![FileInfo {
+            id: 3,
+            name: "Zażółć gęślą jaźń.pdf".to_string(),
+            size: 1_500_000_000,
+            mime: "application/pdf".to_string(),
+        }]);
 
         let input = dom_element! { <input type="file" /> };
         let files = input.get_ref().files();
@@ -312,7 +310,7 @@ mod tests {
     #[tokio::test]
     async fn the_browser_keeps_the_files_until_the_response() {
         api_fetch().set_mock_handler(|_| {
-            let kept = TEST_RELEASED_FILES.with(|ids| !ids.borrow().contains(&11));
+            let kept = !test_released_files().map(|ids| ids.contains(&11));
             SsrFetchResponse::Ok {
                 status: 200,
                 response: SsrFetchResponseContent::Json(JsJson::from(kept)),
@@ -328,6 +326,6 @@ mod tests {
             Ok(true),
             "forgotten before the response"
         );
-        assert!(TEST_RELEASED_FILES.with(|ids| ids.borrow().contains(&11)));
+        assert!(test_released_files().map(|ids| ids.contains(&11)));
     }
 }
