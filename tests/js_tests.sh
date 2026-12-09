@@ -65,8 +65,9 @@ echo "OK: wasm_run.js is ${SIZE} B, within the ${BUDGET} B budget"
 # Waking the tasks of `spawn` by a message the page sends itself (`MessageChannel`), which a
 # background tab doesn't hold back as it does a timeout, to 45.7 KB. Keeping the files of a file
 # input for wasm (`DomElementRef::files`), sending them in forms and telling how much of an
-# upload has gone (`upload.ts`), to 47.2 KB.
-RUNTIME_BUDGET=47300
+# upload has gone (`upload.ts`), to 47.2 KB. Giving up a request nothing moves in
+# (`RequestBuilder::idle_timeout`), to 47.5 KB.
+RUNTIME_BUDGET=47600
 
 # Each other chunk, which an app downloads once it needs what the chunk does. The biggest is the
 # one of WebGL and WebGPU together (`gpu.ts`), which share the code sizing canvases. WebGPU's

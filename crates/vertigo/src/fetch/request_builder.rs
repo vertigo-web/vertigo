@@ -60,6 +60,7 @@ pub struct RequestBuilder {
     /// What hears the progress of the upload, as the browser tells it - decoded there, so that
     /// an app not asking for it doesn't carry the code decoding it.
     upload_progress: Option<Rc<dyn Fn(JsJson)>>,
+    idle_timeout: Option<Duration>,
 }
 
 impl RequestBuilder {
@@ -74,6 +75,7 @@ impl RequestBuilder {
             body: None,
             ttl: None,
             upload_progress: None,
+            idle_timeout: None,
         }
     }
 
@@ -167,6 +169,38 @@ impl RequestBuilder {
         self
     }
 
+    /// Gives the request up when nothing moves in it for `timeout`: no byte of its body goes up,
+    /// and no byte of the answer comes - the wait for the answer, once the body has gone,
+    /// included. It then ends as one cut off on its way, with no status
+    /// ([`RequestResponse::status`] is `None`), and its connection is closed.
+    ///
+    /// The browser alone doesn't give up a request whose connection stopped carrying anything,
+    /// f. ex. when the Wi-Fi went silent, and may wait for its answer for many minutes. A long
+    /// upload in particular may say so with a timeout counted from its last step, not from its
+    /// start. Only in the browser, and only for a request sent with [`Self::call`]. Like
+    /// [`Self::on_upload_progress`], it makes the browser check a request to another origin with
+    /// the server first (a CORS preflight).
+    ///
+    /// ```rust
+    /// use std::time::Duration;
+    /// use vertigo::{BrowserFile, FormBody, RequestBuilder};
+    ///
+    /// async fn upload(file: &BrowserFile) -> Option<u32> {
+    ///     RequestBuilder::post("/upload")
+    ///         .body_form(FormBody::new().file("file", file))
+    ///         .idle_timeout(Duration::from_secs(30))
+    ///         .call()
+    ///         .await
+    ///         // `None`: cut off, or nothing moved for 30 seconds
+    ///         .status()
+    /// }
+    /// ```
+    #[must_use]
+    pub fn idle_timeout(mut self, timeout: Duration) -> Self {
+        self.idle_timeout = Some(timeout);
+        self
+    }
+
     #[must_use]
     pub fn headers(mut self, headers: BTreeMap<String, String>) -> Self {
         self.headers = headers;
@@ -253,10 +287,13 @@ impl RequestBuilder {
     pub async fn call(self) -> RequestResponse {
         let token = transaction(|context| self.get_bearer_auth().get(context));
         let progress = self.upload_progress.clone();
+        let idle_timeout = self
+            .idle_timeout
+            .map(|timeout| u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX));
         let (request, _files) = self.into_request_and_files(token);
 
         let result = api_fetch()
-            .fetch_with_progress(request.clone(), progress)
+            .fetch_with_progress(request.clone(), progress, idle_timeout)
             .await;
 
         RequestResponse::new(request, result)

@@ -22,6 +22,9 @@ pub enum CommandForBrowser {
         /// [`UploadProgress`](crate::UploadProgress), see
         /// [`RequestBuilder::on_upload_progress`](crate::RequestBuilder::on_upload_progress).
         progress: Option<CallbackId>,
+        /// After how many milliseconds with no byte going up nor coming in the browser gives
+        /// the request up, see [`RequestBuilder::idle_timeout`](crate::RequestBuilder::idle_timeout).
+        idle_timeout: Option<u32>,
     },
     SetStatus {
         status: u16,

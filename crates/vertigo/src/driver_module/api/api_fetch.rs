@@ -42,15 +42,17 @@ impl ApiFetch {
     }
 
     pub async fn fetch(&self, request: SsrFetchRequest) -> SsrFetchResponse {
-        self.fetch_with_progress(request, None).await
+        self.fetch_with_progress(request, None, None).await
     }
 
     /// [`Self::fetch`], telling `progress` how much of the body the browser has sent, while it
-    /// sends it, as an [`UploadProgress`](crate::UploadProgress) in JSON.
+    /// sends it, as an [`UploadProgress`](crate::UploadProgress) in JSON, and giving the
+    /// request up after `idle_timeout` milliseconds with no byte going up nor coming in.
     pub async fn fetch_with_progress(
         &self,
         request: SsrFetchRequest,
         progress: Option<Rc<dyn Fn(JsJson)>>,
+        idle_timeout: Option<u32>,
     ) -> SsrFetchResponse {
         #[cfg(test)]
         if let Some(handler) = self.mock_handler.get() {
@@ -71,7 +73,12 @@ impl ApiFetch {
             })
         });
 
-        api_browser_command().fetch_exec(request, callback, progress.as_ref().map(|(id, _)| *id));
+        api_browser_command().fetch_exec(
+            request,
+            callback,
+            progress.as_ref().map(|(id, _)| *id),
+            idle_timeout,
+        );
 
         receiver.await
     }

@@ -88,10 +88,12 @@ class FakeXhr {
     responseText = '';
     contentType: string | null = null;
     upload: { onprogress: ((event: { loaded: number, total: number }) => void) | null } = { onprogress: null };
+    onreadystatechange: (() => void) | null = null;
     onload: (() => void) | null = null;
     onerror: (() => void) | null = null;
     onabort: (() => void) | null = null;
     ontimeout: (() => void) | null = null;
+    aborted = false;
 
     constructor() {
         FakeXhr.last = this;
@@ -114,6 +116,17 @@ class FakeXhr {
         this.sent = body;
     }
 
+    abort() {
+        this.aborted = true;
+        this.onreadystatechange?.();
+        this.onabort?.();
+    }
+
+    /// Some of the body goes up.
+    step(loaded: number, total: number) {
+        this.upload.onprogress?.({ loaded, total });
+    }
+
     answer(steps: Array<number>, total: number, status: number, contentType: string, body: string) {
         for (const loaded of steps) {
             this.upload.onprogress?.({ loaded, total });
@@ -121,6 +134,7 @@ class FakeXhr {
         this.status = status;
         this.contentType = contentType;
         this.responseText = body;
+        this.onreadystatechange?.();
         this.onload?.();
     }
 }
@@ -133,7 +147,7 @@ const headers = [{ k: 'Accept', v: 'application/json' }];
 async function testProgressAndAnswer() {
     const seen: Array<UploadProgress> = [];
     const form = new FormData();
-    const response = sendWithProgress('POST', '/upload', headers, form, (progress) => seen.push(progress));
+    const response = sendWithProgress('POST', '/upload', headers, form, (progress) => seen.push(progress), null);
 
     const xhr = FakeXhr.last;
     assert(xhr !== null && xhr.method === 'POST' && xhr.url === '/upload', "the request goes where it's sent");
@@ -150,10 +164,53 @@ async function testProgressAndAnswer() {
 }
 
 async function testNetworkError() {
-    const response = sendWithProgress('POST', '/upload', headers, undefined, () => {});
+    const response = sendWithProgress('POST', '/upload', headers, undefined, () => {}, null);
     FakeXhr.last?.onerror?.();
     const answer = await response;
     assert('error' in answer, "a broken connection is an error");
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function testStalledUploadIsGivenUp() {
+    const started = Date.now();
+    const response = sendWithProgress('POST', '/upload', headers, new FormData(), null, 50);
+    const xhr = FakeXhr.last;
+    xhr?.step(100, 1000);
+
+    const answer = await response;
+    assert('error' in answer && answer.error.includes('50 ms'), "a request nothing moves in is given up");
+    assert(xhr?.aborted === true, "and its connection closed");
+    assert(Date.now() - started >= 50, "only once nothing moved for the whole time");
+}
+
+async function testEachStepWindsTheClockBack() {
+    const seen: Array<UploadProgress> = [];
+    const response = sendWithProgress('POST', '/upload', headers, new FormData(), (progress) => seen.push(progress), 60);
+    const xhr = FakeXhr.last;
+
+    // Longer in all than the time out, but never that long without a step
+    for (const loaded of [250, 500, 750, 1000]) {
+        await sleep(30);
+        xhr?.step(loaded, 1000);
+    }
+    // The answer is waited for as long, once the body has gone
+    await sleep(30);
+    xhr?.answer([], 1000, 200, 'application/json', '{"received":1000}');
+
+    const answer = await response;
+    assert('status' in answer && answer.status === 200, "a request going on, slowly, isn't given up");
+    assert(xhr?.aborted === false, "nor closed");
+    assert(seen.length === 4, "and tells each step");
+}
+
+async function testAnswerNotComingIsGivenUp() {
+    const response = sendWithProgress('POST', '/upload', headers, new FormData(), null, 30);
+    const xhr = FakeXhr.last;
+    xhr?.step(1000, 1000);
+
+    const answer = await response;
+    assert('error' in answer && xhr?.aborted === true, "an answer not coming after the body has gone is given up too");
 }
 
 async function main() {
@@ -167,6 +224,11 @@ async function main() {
     console.log("\n--- Test upload with progress ---");
     await testProgressAndAnswer();
     await testNetworkError();
+
+    console.log("\n--- Test giving up a request nothing moves in ---");
+    await testStalledUploadIsGivenUp();
+    await testEachStepWindsTheClockBack();
+    await testAnswerNotComingIsGivenUp();
 }
 
 void main();

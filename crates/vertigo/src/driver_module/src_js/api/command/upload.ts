@@ -35,13 +35,16 @@ export type UploadProgress = { sent: number, total: number };
 /// The answer, not decoded yet, or why there is none.
 export type Answer = { status: number, contentType: string | null, text: string } | { error: string };
 
-/// `fetch` can't tell how much of the body it has sent, `XMLHttpRequest` can.
+/// `fetch` can't tell how much of the body it has sent, nor that it stopped going, `XMLHttpRequest`
+/// can. `progress` hears each step of the upload. After `idleTimeout` milliseconds with no byte
+/// going up nor coming in - the wait for the answer included - the request is given up.
 export const sendWithProgress = (
     method: string,
     url: string,
     headers: Array<{ k: string, v: string }>,
     body: string | FormData | undefined,
-    progress: (sent: UploadProgress) => void,
+    progress: ((sent: UploadProgress) => void) | null,
+    idleTimeout: number | null,
 ): Promise<Answer> => new Promise((resolve) => {
     const xhr = new XMLHttpRequest();
     xhr.open(method, url);
@@ -49,18 +52,41 @@ export const sendWithProgress = (
         xhr.setRequestHeader(k, v);
     }
 
-    xhr.upload.onprogress = (event) => {
-        progress({ sent: event.loaded, total: event.total });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const settle = (answer: Answer) => {
+        clearTimeout(timer);
+        resolve(answer);
     };
+    // Each byte going up or coming in winds the clock back
+    const moved = () => {
+        if (idleTimeout === null) {
+            return;
+        }
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+            settle({ error: `Nothing went or came for ${idleTimeout} ms` });
+            xhr.abort();
+        }, idleTimeout);
+    };
+
+    // A listener of the upload, even one only winding the clock back, makes a request to another
+    // origin checked with the server first (CORS preflight)
+    xhr.upload.onprogress = (event) => {
+        moved();
+        progress?.({ sent: event.loaded, total: event.total });
+    };
+    // The answer's headers and each piece of its body
+    xhr.onreadystatechange = moved;
     xhr.onload = () => {
-        resolve({ status: xhr.status, contentType: xhr.getResponseHeader('Content-Type'), text: xhr.responseText });
+        settle({ status: xhr.status, contentType: xhr.getResponseHeader('Content-Type'), text: xhr.responseText });
     };
     const failed = (error: string) => () => {
-        resolve({ error });
+        settle({ error });
     };
     xhr.onerror = failed('Network error');
     xhr.onabort = failed('Aborted');
     xhr.ontimeout = failed('Timeout');
 
     xhr.send(body ?? null);
+    moved();
 });
