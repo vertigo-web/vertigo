@@ -64,8 +64,8 @@ time = "0.3"
 serde = { version = "1.0", features = ["derive", "rc"] }
 # `float_roundtrip`: a number in a JSON response reads as `JSON.parse` reads it. Without it about
 # one in nine with 17 digits, f. ex. `380.26800000000003`, came out as the `f64` next to it
-serde_json = { version = "1.0", features = ["float_roundtrip"] }
-tokio ={ version = "1.54", features = ["full"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+tokio = { version = "1.54", features = ["full"] }
 tokio-retry = "0.3"
 url = "2.5"
 walkdir = "2.5"

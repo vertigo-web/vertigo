@@ -1,59 +1,45 @@
 <!-- markdownlint-configure-file { "no-duplicate-heading": { "siblings_only": true } } -->
 
 <!-- markdownlint-disable-next-line first-line-h1 -->
-## Unreleased
+## 0.15.2 - 2026-12-10
 
 ### Added
 
-* vertigo-testing: `Server::start_with` serves a build together with endpoints of the suite's
-  own, f. ex. where a form of the app posts, or a stand-in for a service.
-* `DomElementRef::files`: the files picked into a file input, also before the app took over
-  the page, as `BrowserFile` handles - their content stays in the browser, not in the wasm.
+* vertigo-testing: `Server::start_with` serves a build together with endpoints of the suite's own.
+* `DomElementRef::files`: the files picked into a file input, as `BrowserFile` handles whose
+  content stays in the browser.
 * `FormBody` and `RequestBuilder::body_form`: a `multipart/form-data` body of text fields and
-  files, whole or in slices (`FormBody::file_slice`), which the browser puts together - so a file
-  of gigabytes can go up, f. ex. in slices small enough for a proxy. During SSR such a request
-  fails.
+  files, whole or in slices (`FormBody::file_slice`), put together by the browser.
 * `RequestBuilder::on_upload_progress`: how much of the body the browser has sent, as
-  `UploadProgress`, while it sends it.
-* `RequestBuilder::idle_timeout`: gives a request up when no byte of its body goes up and no byte
-  of the answer comes for so long, f. ex. an upload whose connection went silent, which the
-  browser alone may wait on for many minutes.
+  `UploadProgress`.
+* `RequestBuilder::idle_timeout`: gives a request up when no byte goes up or comes back for so long.
 * The demo has the tab "Upload", sending a file in slices to its server.
-* `DomElement::script_only` and `no_script_only`: an element that does something only with the
-  app running comes from the server `hidden` and shows up in the browser, and a stand-in for a
-  browser without JavaScript the other way round. The page from the server keeps the same nodes,
-  so hydration takes it over.
+* `DomElement::script_only` and `no_script_only`: an element shown only with the app running, and
+  its stand-in shown only without JavaScript.
 * With the feature `serde_json`: `From<serde_json::Value> for JsJson` and back, as the browser
-  parses JSON and sends it, f. ex. to test that a type shared with a server on serde reads and
-  writes the same JSON on both sides.
-* `KeyboardEvent::is_composing`: a key of an input method writing, f. ex., Japanese or Chinese,
-  such as Enter confirming a word it composed, which a field acting on Enter leaves to it.
+  parses and sends JSON.
+* `KeyboardEvent::is_composing`: a key of an input method, f. ex. Enter confirming a word written in
+  Japanese.
 
 ### Changed
 
 * `RequestBody` has the variant `Form`, so a `match` over it needs an arm for it.
 * `KeyboardEvent` has the field `is_composing`, so a struct literal of it needs it, or
   `..KeyboardEvent::default()`.
+* vertigo-cli, vertigo-testing and the feature `serde_json` need serde_json 1.0.157
+  (RUSTSEC-2026-0649, -0650, -0659).
 
 ### Fixed
 
-* vertigo-cli: `--proxy` read a request's body into memory before passing it on, and answered one
-  over 256 KB, f. ex. a form with a photo, with `413`. It streams the body through as it comes. A
-  request with a body has no time limit there any more, as it lasts as long as the browser takes
-  to send it.
-* vertigo-cli: a JSON body of a request the app sent during SSR had its whole numbers as `5.0`,
-  which a server reading an integer refuses, and its `undefined` fields as `null`. It goes as the
-  browser sends it, `5` and without the field.
-* vertigo-cli: a number of 17 digits in a JSON response fetched during SSR, f. ex.
-  `380.26800000000003`, came to the app about one time in nine as the `f64` next to it
-  (`380.268`): not what the browser's own fetch gives, and what the app sent back. It's read as
-  `JSON.parse` reads it.
-* docs.rs left out what vertigo's features add, f. ex. the `JsJson` of `chrono` and
-  `rust_decimal`. It builds the docs with all of them.
-* What a visitor typed into an input or clicked on a checkbox before the app started was gone
-  once it had: hydration took the input over, and the app set its `value` and `checked` again
-  to what the server had rendered. An input whose attribute the app sets as it already is keeps
-  what the visitor did with it.
+* vertigo-cli: `--proxy` answered a request whose body was over 256 KB, f. ex. a form with a photo,
+  with `413`. It streams the body through, with no time limit.
+* vertigo-cli: a JSON body the app sent during SSR had its whole numbers as `5.0` and its
+  `undefined` fields as `null`.
+* vertigo-cli: a number of 17 digits in a JSON response fetched during SSR could reach the app as
+  the `f64` next to it, not as `JSON.parse` reads it.
+* docs.rs left out what vertigo's features add, f. ex. the `JsJson` of `chrono` and `rust_decimal`.
+* What a visitor typed into an input or clicked on a checkbox before the app started was lost when
+  the app set its `value` or `checked` again to what the server had rendered.
 
 ## 0.15.1 - 2026-12-06
 

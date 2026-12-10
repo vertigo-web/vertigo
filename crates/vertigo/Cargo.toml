@@ -29,7 +29,7 @@ optional = true
 
 # `serde_json::Value` <-> `JsJson`, f. ex. to test types shared with a server on serde
 [dependencies.serde_json]
-version = "1"
+version = "1.0.157"
 optional = true
 
 [dev-dependencies]
