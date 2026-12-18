@@ -1,6 +1,20 @@
 <!-- markdownlint-configure-file { "no-duplicate-heading": { "siblings_only": true } } -->
 
 <!-- markdownlint-disable-next-line first-line-h1 -->
+## Unreleased
+
+### Added
+
+* `hook_parent_message` on any element gets the messages the page holding the app in a frame sends
+  to it with `postMessage`, f. ex. the access token of whoever is logged into that page - with
+  their origin, and only from the parent window. What the parent sent before the wasm started comes
+  first, right after the first render, to the hooks there are then.
+
+### Fixed
+
+* The messages the frames of a page sent before the app started come to `on_message` in the order
+  they were sent. With more than one frame, all of one frame's came before those of the next.
+
 ## 0.15.2 - 2026-12-10
 
 ### Added

@@ -7,8 +7,8 @@ import type { EarlyMessages } from './api/command/dom/callbackManager';
 import type { WasmDownload } from './wasm_init';
 import { WasmModule } from './wasm_module';
 
-// `download` is the wasm as the bootstrap began to download it, `heard` what the frames of the
-// page said meanwhile.
+// `download` is the wasm as the bootstrap began to download it, `heard` the messages that came to
+// the page meanwhile.
 export const start = (wasm: string, download: WasmDownload, heard: EarlyMessages): Promise<WasmModule> => {
     hearEarlyMessages(heard);
     return WasmModule.create(wasm, download);

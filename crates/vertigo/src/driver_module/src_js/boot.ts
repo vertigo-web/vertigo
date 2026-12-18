@@ -26,8 +26,8 @@ const unreported = <T>(promise: Promise<T>): Promise<T> => {
 
 // `major` and `minor` are vertigo-cli's compatibility version, see `index.ts`.
 export const boot = (loadRuntime: () => Promise<Runtime>, major: number, minor: number) => {
-    // What the frames of the page say before the runtime is there to hear them, see
-    // `hearEarlyMessages`.
+    // What the frames of the page, and the page holding this one in a frame, say before the
+    // runtime is there to hear them, see `hearEarlyMessages`.
     const messages: Array<MessageEvent> = [];
     const keep = (event: MessageEvent) => {
         messages.push(event);

@@ -330,10 +330,11 @@ const media = (element: HTMLMediaElement, type: string, send: Send) => {
     ]);
 };
 
-/// A message from the page in a frame: where it came from and what it said, as far as JSON can
-/// hold it - a `Date` becomes text, bytes (a `Uint8Array`) a list of numbers as a `Vec<u8>` reads
-/// them, and what JSON has no room for at all (a `BigInt`, a cycle, `undefined`) - `null`. Which
-/// frame it came from, [`CallbackManager.add`] checks.
+/// A message from the page in a frame, or from the page holding this one in a frame: where it
+/// came from and what it said, as far as JSON can hold it - a `Date` becomes text, bytes
+/// (a `Uint8Array`) a list of numbers as a `Vec<u8>` reads them. One that JSON has no room for
+/// (`undefined`, or with a `BigInt` or a cycle anywhere in it) is `null` as a whole. Which window
+/// sent it, `CallbackManager.messagesFrom` checks.
 const message = (event: MessageEvent, send: Send) => {
     let data: JsJsonType;
 
@@ -351,9 +352,11 @@ const message = (event: MessageEvent, send: Send) => {
 /// Messages that came to the window before the app was there to hear them. The wasm starts
 /// after the page's `load`, which waits for the frames, so on a page rendered on the server
 /// a frame has often said what it had to - f. ex. a widget how tall it wants to be - before its
-/// `on_message` was added. They wait here until the first batch is in place, and an `on_message`
-/// added in it gets the ones from its frame first.
-let earlyMessages: Array<MessageEvent> | null = [];
+/// `on_message` was added. And the page holding this one in a frame may hand over what it has -
+/// f. ex. an access token - as soon as the frame has loaded, before `hook_parent_message` was
+/// added. They wait here until the first batch is in place, see
+/// `CallbackManager.deliverEarlyMessages`. `null` when none are kept.
+let earlyMessages: Array<MessageEvent> | null = null;
 
 export const keepEarlyMessage = (event: MessageEvent) => {
     earlyMessages?.push(event);
@@ -370,15 +373,15 @@ export interface EarlyMessages {
 /// is missed or kept twice.
 export const hearEarlyMessages = (heard: EarlyMessages) => {
     heard.stop();
-    earlyMessages?.push(...heard.messages);
+    earlyMessages = heard.messages;
     window.addEventListener('message', keepEarlyMessage);
 };
 
 /// The event names are wire strings from Rust (`dom/dom_element.rs`), so each is spelled out
 /// exactly once here. `change_file` and `change_checked` are vertigo-internal names, remapped to
-/// real DOM events where the listener is attached. `intersect`, `resize`, `media` and `message`
-/// aren't one DOM event of the element, and the hooks listen on the page (`HOOKS`), so
-/// `CallbackManager.add` takes them on its own.
+/// real DOM events where the listener is attached. `intersect`, `resize`, `media`, `message` and
+/// `hook_parent_message` aren't one DOM event of the element, and the hooks listen on the page
+/// (`HOOKS`), so `CallbackManager.add` takes them on its own.
 const HANDLERS: Record<string, Handler> = {
     click,
     submit: notifyPreventDefault,
@@ -488,11 +491,15 @@ export class CallbackManager {
     // IntersectionObserver and ResizeObserver do not use addEventListener, so their observers
     // are tracked separately (keyed by callback_id) for disconnect on remove.
     private observers: Map<CallbackId, IntersectionObserver | ResizeObserver>;
+    // The listeners of `on_message` and `hook_parent_message`, in the order they were added, for
+    // `deliverEarlyMessages`.
+    private readonly messageListeners: Set<(event: Event) => void>;
 
     public constructor(getWasm: () => ModuleControllerType<ExportType>) {
         this.getWasm = getWasm;
         this.callbacks = new Map();
         this.observers = new Map();
+        this.messageListeners = new Set();
     }
 
     public add(nodes: MapNodes, id: number, event_name: string, callback_id: CallbackId) {
@@ -562,20 +569,14 @@ export class CallbackManager {
                 throw Error(`on_message: expected id=${id} as HTMLIFrameElement`);
             }
 
-            const fromFrame = (event: Event) => {
-                if (event instanceof MessageEvent && event.source !== null && event.source === frame.contentWindow) {
-                    message(event, send);
-                }
-            };
+            this.messagesFrom(callback_id, () => frame.contentWindow, send);
+            return;
+        }
 
-            this.callbacks.set(callback_id, fromFrame);
-            window.addEventListener('message', fromFrame, false);
-
-            // After the batch, which wasm is still in the middle of sending
-            const early = [...(earlyMessages ?? [])];
-            if (early.length > 0) {
-                queueMicrotask(() => early.forEach(fromFrame));
-            }
+        if (event_name === 'hook_parent_message') {
+            // Only the ones from the page holding this one in a frame go on. A page that isn't in
+            // a frame is its own parent, and what it sends itself isn't from a parent.
+            this.messagesFrom(callback_id, () => window.parent === window ? null : window.parent, send);
             return;
         }
 
@@ -643,8 +644,9 @@ export class CallbackManager {
         if (event_name === 'media') {
             const element = nodes.get('callback_remove', id);
             MEDIA_EVENTS.forEach((name) => element.removeEventListener(name, callback));
-        } else if (event_name === 'message') {
+        } else if (event_name === 'message' || event_name === 'hook_parent_message') {
             window.removeEventListener('message', callback);
+            this.messageListeners.delete(callback);
         } else if (hook !== undefined) {
             const target = hookTarget(hook);
             hook.events.forEach((name) => target.removeEventListener(name, callback));
@@ -654,12 +656,47 @@ export class CallbackManager {
         }
     }
 
-    /// The first batch is in place: the frames of the page have their `on_message` already.
-    public forgetEarlyMessages() {
-        if (earlyMessages !== null) {
-            window.removeEventListener('message', keepEarlyMessage);
-            earlyMessages = null;
+    /// A message comes to the window, from any frame or window that has a reference to it - only
+    /// the ones `sender` sent go on, `sender` being read when one comes.
+    private messagesFrom(callback_id: CallbackId, sender: () => unknown, send: Send) {
+        const fromSender = (event: Event) => {
+            if (event instanceof MessageEvent && event.source !== null && event.source === sender()) {
+                message(event, send);
+            }
+        };
+
+        this.callbacks.set(callback_id, fromSender);
+        this.messageListeners.add(fromSender);
+        window.addEventListener('message', fromSender, false);
+    }
+
+    /// The first batch is in place: the frames of the page have their `on_message` already, and
+    /// the app its `hook_parent_message`. So what came before goes to them, and no more is kept.
+    ///
+    /// The messages go the way the browser gives new ones: in the order they came, each to every
+    /// listener there is when its turn comes. The handler of one may change what the page shows,
+    /// f. ex. once it has the token, and then the rest goes to the listeners of the new elements.
+    ///
+    /// They go once wasm, which is in the middle of the mount, is done with it, so the elements
+    /// of its later batches hear them too. Each goes on its own: a handler that fails doesn't
+    /// take the rest with it.
+    public deliverEarlyMessages() {
+        if (earlyMessages === null) {
+            return;
         }
+
+        window.removeEventListener('message', keepEarlyMessage);
+        const early = earlyMessages;
+        earlyMessages = null;
+
+        const listeners = this.messageListeners;
+        early.forEach((event) => queueMicrotask(() => {
+            [...listeners].forEach((listener) => {
+                if (listeners.has(listener)) {
+                    listener(event);
+                }
+            });
+        }));
     }
 
     private wasmCallback(callback_id: CallbackId, value: JsJsonType): JsJsonType {
