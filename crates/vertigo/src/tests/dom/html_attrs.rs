@@ -126,6 +126,20 @@ fn iframe_on_message() {
 }
 
 #[test]
+fn any_element_hook_parent_message() {
+    let handler = |_: MessageEvent| ();
+
+    log_start();
+
+    let _el = dom! {
+        <div hook_parent_message={handler}>"Signed in"</div>
+    };
+
+    let html = DomDebugFragment::from_log().to_pseudo_html();
+    assert_eq!(html, "<div hook_parent_message=1>Signed in</div>");
+}
+
+#[test]
 fn input_on_change_file_accept() {
     let handler = |_: DropFileEvent| ();
     let accept = "image/*";

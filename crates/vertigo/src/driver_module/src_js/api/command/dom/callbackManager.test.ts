@@ -4,7 +4,8 @@
 // where the page is scrolled to, `resize`, which tells it how big
 // an element is, `change_checked`, which tells it whether a box is checked, `change_file`, which
 // sends it the files picked into an input, `media`, which tells it what a video or an audio
-// does, and `message`, which passes on the messages from the page in a frame.
+// does, `message`, which passes on the messages from the page in a frame, and
+// `hook_parent_message`, which passes on the ones from the page holding this one in a frame.
 
 import { CallbackManager, click, hearEarlyMessages, keepEarlyMessage, pointer, scroll, wheel } from "./callbackManager";
 import { MapNodes } from "./map_nodes";
@@ -916,16 +917,66 @@ function testMessage() {
     restoreNode();
 }
 
+function testParentMessage() {
+    console.log("\n--- Test message 3: hook_parent_message ---");
+    // The window of the page, in a frame of another page
+    const page = mockBrowser();
+    const parent = {};
+    (page as any).parent = parent;
+
+    // A hook takes any element
+    const nodes = { get: () => new MockNode(), getNode: () => new MockNode() } as unknown as MapNodes;
+    const sent: unknown[] = [];
+    const wasm = { wasmCommand: (command: any) => sent.push(command.CallbackCall.value) };
+    const manager = new CallbackManager(() => wasm as any);
+
+    manager.add(nodes, 1, 'hook_parent_message', 50);
+    assert(
+        JSON.stringify(page.added) === JSON.stringify([['message', false]]),
+        "listens to the messages to the window",
+    );
+
+    const post = (source: object | null, data: unknown) =>
+        page.listeners[0]!(new MockMessageEvent(source, data) as unknown as Event);
+    post(parent, { token: 'abc', when: new Date(0) });
+    post({}, 'from a frame of the page');
+    post(page, 'from the page itself');
+    post(null, 'from a worker');
+    assert(
+        JSON.stringify(sent) === JSON.stringify([
+            ['https://example.com', { token: 'abc', when: '1970-01-01T00:00:00.000Z' }],
+        ]),
+        `only from the parent, as JSON can hold it: ${JSON.stringify(sent)}`,
+    );
+
+    manager.remove(nodes, 1, 'hook_parent_message', 50);
+    assert(JSON.stringify(page.removed) === JSON.stringify(['message']), "which it stops listening to");
+
+    // A page that isn't in a frame is its own parent
+    (page as any).parent = page;
+    manager.add(nodes, 2, 'hook_parent_message', 51);
+    page.listeners[1]!(new MockMessageEvent(page, 'to itself') as unknown as Event);
+    assert(sent.length === 1, "and a page that isn't in a frame hears nothing, not even itself");
+
+    restoreNode();
+}
+
 async function testEarlyMessages() {
     console.log("\n--- Test message 2: before the app was there ---");
     const page = mockBrowser();
     const inFrame = {};
+    // The page is in a frame too
+    const parent = {};
+    (page as any).parent = parent;
 
     // A frame of a page from the server spoke before this code came, which the bootstrap heard,
-    // and another one before the wasm started
+    // and so did the page holding this one, and another frame before the wasm started
     let stopped = 0;
     hearEarlyMessages({
-        messages: [new MockMessageEvent(inFrame, 'early') as unknown as MessageEvent],
+        messages: [
+            new MockMessageEvent(inFrame, 'early') as unknown as MessageEvent,
+            new MockMessageEvent(parent, 'from the parent') as unknown as MessageEvent,
+        ],
         stop: () => { stopped += 1; },
     });
     assert(
@@ -937,23 +988,112 @@ async function testEarlyMessages() {
     const frame = new MockFrame(inFrame);
     const nodes = { get: () => frame } as unknown as MapNodes;
     const sent: unknown[] = [];
-    const wasm = { wasmCommand: (command: any) => sent.push(command.CallbackCall.value) };
+    const wasm = {
+        wasmCommand: ({ CallbackCall: { callback_id, value } }: any) => sent.push([callback_id, ...value]),
+    };
     const manager = new CallbackManager(() => wasm as any);
 
     manager.add(nodes, 1, 'message', 41);
-    assert(sent.length === 0, "not in the middle of the batch");
-    manager.forgetEarlyMessages();
+    manager.add(nodes, 3, 'hook_parent_message', 43);
+    manager.deliverEarlyMessages();
+    assert(sent.length === 0, "not while wasm is still sending what the page shows");
     await Promise.resolve();
     assert(
-        JSON.stringify(sent) === JSON.stringify([['https://example.com', 'early']]),
-        `but right after it, what its frame said: ${JSON.stringify(sent)}`,
+        JSON.stringify(sent) === JSON.stringify([
+            [41, 'https://example.com', 'early'],
+            [43, 'https://example.com', 'from the parent'],
+        ]),
+        `but right after: on_message gets what its frame said, and hook_parent_message what the parent did: ${JSON.stringify(sent)}`,
     );
     assert(JSON.stringify(page.removed) === JSON.stringify(['message']), "and then no more are kept");
 
     keepEarlyMessage(new MockMessageEvent(inFrame, 'late') as unknown as MessageEvent);
     manager.add(nodes, 2, 'message', 42);
+    manager.deliverEarlyMessages();
     await Promise.resolve();
-    assert(sent.length === 1, "so a frame added later gets only what comes after");
+    assert(sent.length === 2, "so a frame added later gets only what comes after");
+
+    restoreNode();
+}
+
+/// The app in a frame, with a frame of its own, spoken to before it was there by the page around
+/// (`parent`) and by the page in its frame (`frame`). `got` is what came to its callbacks so far,
+/// and `handle` what the app does with a message one of them got.
+function appSpokenToEarly(
+    messages: Array<['parent' | 'frame', string]>,
+    handle: (message: string, callback_id: number) => void = () => undefined,
+) {
+    const page = mockBrowser();
+    const windows = { parent: {}, frame: {} };
+    (page as any).parent = windows.parent;
+
+    hearEarlyMessages({
+        messages: messages.map(([from, data]) => new MockMessageEvent(windows[from], data) as unknown as MessageEvent),
+        stop: () => undefined,
+    });
+
+    const frame = new MockFrame(windows.frame);
+    const nodes = { get: () => frame } as unknown as MapNodes;
+    const got: string[] = [];
+    const wasm = {
+        wasmCommand: ({ CallbackCall: { callback_id, value: [, data] } }: any) => {
+            got.push(`${data} -> ${callback_id}`);
+            handle(data, callback_id);
+        },
+    };
+    const manager = new CallbackManager(() => wasm as any);
+
+    return {
+        got,
+        onMessage: (id: number) => manager.add(nodes, id, 'message', id),
+        hook: (id: number) => manager.add(nodes, id, 'hook_parent_message', id),
+        unhook: (id: number) => manager.remove(nodes, id, 'hook_parent_message', id),
+        endOfBatch: () => manager.deliverEarlyMessages(),
+    };
+}
+
+async function testEarlyMessagesAsLive() {
+    console.log("\n--- Test message 4: what came before the app comes to it as it would live ---");
+    const order = appSpokenToEarly([['parent', 'logout'], ['frame', 'height'], ['parent', 'token']]);
+    order.hook(1);
+    order.onMessage(2);
+    order.hook(3);
+    order.endOfBatch();
+    await Promise.resolve();
+    assert(
+        order.got.join() === 'logout -> 1,logout -> 3,height -> 2,token -> 1,token -> 3',
+        `in the order it was sent, each message to every listener: ${order.got.join()}`,
+    );
+
+    // Once it has the token, the app shows another element in place of the two with hooks
+    const rerender = appSpokenToEarly([['parent', 'token'], ['parent', 'theme'], ['parent', 'lang']], (message) => {
+        if (message === 'token') {
+            rerender.unhook(1);
+            rerender.unhook(2);
+            rerender.hook(3);
+        }
+    });
+    rerender.hook(1);
+    rerender.hook(2);
+    rerender.endOfBatch();
+    await Promise.resolve();
+    assert(
+        rerender.got.join() === 'token -> 1,theme -> 3,lang -> 3',
+        `to the listeners there are when its turn comes: ${rerender.got.join()}`,
+    );
+
+    const batches = appSpokenToEarly([['parent', 'token']]);
+    batches.endOfBatch();
+    // The mount goes on: what `Value::with_connect` set meanwhile comes as a batch of its own
+    batches.hook(1);
+    batches.endOfBatch();
+    await Promise.resolve();
+    assert(batches.got.join() === 'token -> 1', `to those of a later batch of the mount too: ${batches.got.join()}`);
+
+    batches.hook(2);
+    batches.endOfBatch();
+    await Promise.resolve();
+    assert(batches.got.length === 1, "and once, so a hook added after the mount hears only what comes after");
 
     restoreNode();
 }
@@ -1080,6 +1220,7 @@ testResize();
 testChangeChecked();
 void testChangeFile();
 testMessage();
-void testEarlyMessages();
+testParentMessage();
+void testEarlyMessages().then(testEarlyMessagesAsLive);
 testMedia();
 void testMediaFromTheServer();

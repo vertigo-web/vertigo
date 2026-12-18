@@ -584,6 +584,60 @@ impl DomElement {
         self.on_pointer("hook_pointerdown_outside", on_hook_pointer_down_outside)
     }
 
+    /// Messages the page that holds this one in a frame sends to it with
+    /// `frame.contentWindow.postMessage`, f. ex. the access token of whoever is logged into the
+    /// page around. Like `hook_key_down`, it listens on the page, not on the element. Only the
+    /// messages from the parent window come - not from a frame of this page, the page itself or
+    /// a worker - but any page may hold this one in a frame, so check where a message came from
+    /// ([`MessageEvent::origin`]) before trusting it. A page that isn't in a frame hears nothing.
+    ///
+    /// The parent may send as soon as the frame has loaded, before the wasm starts. What it sent
+    /// by then comes first, right after the first render, to the hooks there are then. One that
+    /// comes later - with a route opened later, or with data still on its way - gets only what
+    /// the parent sends from then on. So put the hook on an element that's there from the start,
+    /// or ask the parent for what it has, as here:
+    ///
+    /// ```rust
+    /// use vertigo::{JsJson, MessageEvent, Value, bind, dom, get_driver, js};
+    ///
+    /// let token = Value::new(None::<String>);
+    ///
+    /// let on_parent = bind!(token, |message: MessageEvent| {
+    ///     if message.origin != "https://cms.example.com" {
+    ///         return;
+    ///     }
+    ///     if let JsJson::Object(data) = &message.data
+    ///         && let Some(JsJson::String(sent)) = data.get("token")
+    ///     {
+    ///         token.set(Some(sent.clone()));
+    ///     }
+    /// });
+    ///
+    /// // The page around hands the token over once asked. On the server there is none.
+    /// if get_driver().is_browser() {
+    ///     js! { window.parent.postMessage("token", "https://cms.example.com") };
+    /// }
+    ///
+    /// let signed_in = token.map(|token| token.is_some().to_string());
+    ///
+    /// dom! {
+    ///     <div hook_parent_message={on_parent}>"Signed in: " {signed_in}</div>
+    /// };
+    /// ```
+    pub fn hook_parent_message(
+        self,
+        on_hook_parent_message: impl Into<Callback1<MessageEvent, ()>>,
+    ) -> Self {
+        self.hook_parent_message_rc(Rc::new(on_hook_parent_message.into()))
+    }
+
+    pub fn hook_parent_message_rc(
+        self,
+        on_hook_parent_message: Rc<Callback1<MessageEvent, ()>>,
+    ) -> Self {
+        self.on_message_event("hook_parent_message", on_hook_parent_message)
+    }
+
     pub fn id_dom(&self) -> DomId {
         self.id_dom
     }
@@ -963,12 +1017,21 @@ impl DomElement {
     }
 
     pub fn on_message_rc(self, on_message: Rc<Callback1<MessageEvent, ()>>) -> Self {
-        let on_message = self.install_callback1(on_message);
+        self.on_message_event("message", on_message)
+    }
 
-        self.add_event_listener("message", move |data| {
+    /// `on_message` and `hook_parent_message`: the same message, from a frame or from the parent.
+    fn on_message_event(
+        self,
+        event_name: &'static str,
+        callback: Rc<Callback1<MessageEvent, ()>>,
+    ) -> Self {
+        let callback = self.install_callback1(callback);
+
+        self.add_event_listener(event_name, move |data| {
             match MessageEvent::from_driver(data) {
-                Ok(event) => on_message(event),
-                Err(error) => log::error!("on_message -> params decode error -> {error}"),
+                Ok(event) => callback(event),
+                Err(error) => log::error!("{event_name} -> params decode error -> {error}"),
             }
 
             JsJson::Null

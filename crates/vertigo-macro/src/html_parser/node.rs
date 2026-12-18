@@ -221,6 +221,7 @@ fn push_attribute(
         | "hook_pointer_up"
         | "hook_pointer_cancel"
         | "hook_pointer_down_outside"
+        | "hook_parent_message"
         | "on_blur"
         | "on_focus"
         | "on_focus_in"
@@ -459,6 +460,7 @@ mod tests {
             "hook_pointer_up",
             "hook_pointer_cancel",
             "hook_pointer_down_outside",
+            "hook_parent_message",
         ];
         for attr in event_attrs {
             let (out_attr, class_values) = run_push_attribute(attr, quote! { my_handler });

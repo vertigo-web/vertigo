@@ -132,6 +132,11 @@ impl AttrGroupValue {
         hook_pointer_cancel_rc
     );
     group_value_constructor!(
+        hook_parent_message,
+        Callback1<MessageEvent, ()>,
+        hook_parent_message_rc
+    );
+    group_value_constructor!(
         hook_pointer_down_outside,
         Callback1<PointerEvent, ()>,
         hook_pointer_down_outside_rc

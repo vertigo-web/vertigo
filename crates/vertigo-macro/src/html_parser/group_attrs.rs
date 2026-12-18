@@ -64,6 +64,7 @@ fn attr_to_group_variant(key: impl AsRef<str>, value: TokenStream2) -> TokenStre
         "hook_pointer_down_outside" => {
             quote! { vertigo::AttrGroupValue::hook_pointer_down_outside(#value) }
         }
+        "hook_parent_message" => quote! { vertigo::AttrGroupValue::hook_parent_message(#value) },
         "on_blur" => quote! { vertigo::AttrGroupValue::on_blur(#value) },
         "on_focus" => quote! { vertigo::AttrGroupValue::on_focus(#value) },
         "on_focus_in" => quote! { vertigo::AttrGroupValue::on_focus_in(#value) },

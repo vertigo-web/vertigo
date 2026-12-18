@@ -1,11 +1,14 @@
 use crate::{JsJson, dev::JsJsonListDecoder};
 
 /// Structure passed as a parameter to callback on on_message event: a message the page in a frame
-/// (`<iframe>`) sent to the page with the frame, with `parent.postMessage`.
+/// (`<iframe>`) sent to the page with the frame, with `parent.postMessage`. The same comes to
+/// [`hook_parent_message`](crate::DomElement::hook_parent_message) the other way: from the page
+/// that holds this one in a frame.
 ///
-/// Only messages from the page in this frame come - not from other frames, the page itself or
-/// a worker - but that page may be any page the frame went to. So check [`MessageEvent::origin`]
-/// before trusting what it says.
+/// `on_message` gets only the messages from the page in its frame, and `hook_parent_message` only
+/// the ones from the parent window - not from other frames, the page itself or a worker. But that
+/// may be any page: whichever the frame went to, or whichever holds this one. So check
+/// [`MessageEvent::origin`] before trusting what it says.
 ///
 /// ```rust
 /// use vertigo::{JsJson, MessageEvent, Value, bind, dom};
@@ -35,8 +38,10 @@ pub struct MessageEvent {
     /// Scheme, host and port of the page that sent it, f. ex. `https://widget.example.com`, or
     /// `null` for a page without one, f. ex. from `srcdoc` in a sandboxed frame.
     pub origin: String,
-    /// The message, as far as JSON can hold it: a `Date` comes as text, and what JSON has no
-    /// room for at all (a `BigInt`, `undefined`, a cycle) as [`JsJson::Null`].
+    /// The message, as far as JSON can hold it: a `Date` comes as text, bytes in a `Uint8Array`
+    /// as a list of numbers, but an `ArrayBuffer`, a `Map` or a `Set` as an empty object. One
+    /// that JSON has no room for (`undefined`, or with a `BigInt` or a cycle anywhere in it) comes
+    /// as [`JsJson::Null`] as a whole.
     pub data: JsJson,
 }
 
