@@ -98,6 +98,14 @@ pub mod safe_wrappers {
         Rc::default()
     }
 
+    /// What the app asked of the browser and has no answer to yet - requests and timers - in
+    /// order. A test answers it with `tests::browser`.
+    #[cfg(test)]
+    #[store]
+    pub fn test_asked() -> Rc<VecMut<CommandForBrowser>> {
+        Rc::default()
+    }
+
     /// `localStorage` off the browser, f. ex. in an app's tests on the host: a map of the
     /// thread, so a test reads back what it stored, and tests in threads of their own don't
     /// see each other's.
@@ -141,6 +149,14 @@ pub mod safe_wrappers {
 
     #[cfg(not(test))]
     fn file_released(_id: u64) {}
+
+    #[cfg(test)]
+    fn asked(command: CommandForBrowser) {
+        test_asked().push(command);
+    }
+
+    #[cfg(not(test))]
+    fn asked(_command: CommandForBrowser) {}
 
     #[cfg(test)]
     fn env(name: &str) -> Option<String> {
@@ -236,12 +252,15 @@ pub mod safe_wrappers {
                         file_released(id);
                         JsJson::Null
                     }
-                    CommandForBrowser::FetchExec { .. }
-                    | CommandForBrowser::SetStatus { .. }
+                    command @ (CommandForBrowser::FetchExec { .. }
+                    | CommandForBrowser::TimerSet { .. }) => {
+                        asked(command);
+                        JsJson::Null
+                    }
+                    CommandForBrowser::SetStatus { .. }
                     | CommandForBrowser::WebsocketRegister { .. }
                     | CommandForBrowser::WebsocketUnregister { .. }
                     | CommandForBrowser::WebsocketSendMessage { .. }
-                    | CommandForBrowser::TimerSet { .. }
                     | CommandForBrowser::TimerClear { .. }
                     | CommandForBrowser::AnimationFrameStart
                     | CommandForBrowser::AnimationFrameStop

@@ -1,102 +1,203 @@
 use std::rc::Rc;
 
 use crate::{
-    Computed, Context, DropResource, Value, driver_module::api::api_timers,
-    fetch::api_response::ApiResponse, struct_mut::ValueMut,
+    Computed, Context, RequestResponse, Value,
+    dev::SsrFetchResponse,
+    driver_module::api::{api_fetch, api_timers},
+    fetch::request_builder::RequestBuilder,
+    transaction,
 };
 
-#[derive(Clone)]
-pub struct CacheValue {
-    value: Value<ApiResponse>,
-    /// What a computed or a subscription reads, see `get`. Its `when_connect` forgets the
-    /// response when the bearer token changes, while the cache is observed.
-    value_read: Computed<ApiResponse>,
+/// Whom what a cache keeps is for: what the server gives one user isn't for another.
+#[derive(Clone, PartialEq)]
+enum Whose {
+    /// Whoever has this bearer token - with `None`, a guest.
+    Token(Option<String>),
+    /// Whoever there is once the event is over, see [`CacheValue::set_own`].
+    Current,
 }
 
-/// Forgets the cached response whenever the bearer token changes, so that it's fetched again
-/// with the new one.
-fn revalidate_on_new_token(
-    bearer_auth: &Computed<Option<String>>,
-    last_token: &Rc<ValueMut<Option<Option<String>>>>,
-    value_write: &Value<ApiResponse>,
-) -> DropResource {
-    let last_token = last_token.clone();
-    let value_write = value_write.clone();
+/// What a cache keeps, and whom it is for.
+#[derive(Clone)]
+struct Kept<T: Clone + PartialEq + 'static> {
+    value: Value<(Whose, T)>,
+    bearer_auth: Computed<Option<String>>,
+    /// What there is once what was for another token is let go of.
+    nothing: T,
+    /// Lets go of what the cache keeps besides `value`, f. ex. the rows of a list.
+    forget: Rc<dyn Fn()>,
+}
 
-    let drop = bearer_auth.clone().subscribe(move |new_token| {
-        let changed = last_token.change(|last| match last {
-            Some(previous) if *previous == new_token => false,
-            _ => {
-                let first = last.is_none();
-                *last = Some(new_token.clone());
-                !first
+impl<T: Clone + PartialEq + 'static> Kept<T> {
+    /// The value, if it's for the bearer token there is.
+    fn get(&self, context: &Context) -> Option<T> {
+        let (whose, value) = self.value.get(context);
+        // Read also for a value that is anyone's, so that a reader hears of a new token
+        let token = self.bearer_auth.get(context);
+        match whose {
+            Whose::Token(kept_for) if kept_for != token => None,
+            _ => Some(value),
+        }
+    }
+
+    fn set(&self, value: T) {
+        if transaction(|context| self.get(context)).is_none() {
+            (self.forget)();
+        }
+        self.value
+            .set((Whose::Token(current(&self.bearer_auth)), value));
+    }
+
+    /// Lets go of what is for another bearer token than the one there is.
+    fn renew(&self) {
+        if transaction(|context| self.get(context)).is_none() {
+            self.set(self.nothing.clone());
+        }
+    }
+}
+
+/// What a cache keeps, or how far it is with fetching it: good for one bearer token only.
+#[derive(Clone)]
+pub struct CacheValue<T: Clone + PartialEq + 'static> {
+    kept: Kept<T>,
+    /// What a computed or a subscription reads, see `get`.
+    read: Computed<Option<T>>,
+}
+
+fn current(bearer_auth: &Computed<Option<String>>) -> Option<String> {
+    transaction(|context| bearer_auth.get(context))
+}
+
+/// How many times at most a cache sends its request, while each time the bearer token changes
+/// before the answer comes.
+const MOST_SENDS: u32 = 5;
+
+/// Sends the request of a cache and waits for the response - the one to the bearer token there is
+/// by then.
+///
+/// The token may change while the request is on its way, or only come then, on a page shown before
+/// the login. The response is for the token before: a refusal, or the data of another user. So it's
+/// dropped, and the request goes again with the new one - [`MOST_SENDS`] times at most, as a token
+/// that changes more often than the server answers would have it go forever. Then it's an error.
+pub async fn fetch_with_current_token(request: &RequestBuilder) -> RequestResponse {
+    let bearer_auth = request.get_bearer_auth();
+
+    let mut token = current(&bearer_auth);
+    let mut sends = 1;
+    loop {
+        let sent = request.clone().to_request(token.clone());
+        let result = api_fetch().fetch(sent.clone()).await;
+
+        let token_now = current(&bearer_auth);
+        if token_now == token {
+            return RequestResponse::new(sent, result);
+        }
+        if sends == MOST_SENDS {
+            let message = format!(
+                "the bearer token changed while each of {MOST_SENDS} requests was on its way"
+            );
+            return RequestResponse::new(sent, SsrFetchResponse::Err { message });
+        }
+        sends += 1;
+        token = token_now;
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> CacheValue<T> {
+    /// `nothing` is what it holds once what was for another bearer token is let go of, when also
+    /// `forget` is called, for what the cache keeps besides the value.
+    pub fn new(
+        init_value: T,
+        nothing: T,
+        forget: impl Fn() + 'static,
+        bearer_auth: Computed<Option<String>>,
+    ) -> Self {
+        // For the token there is at the start. With it the server fetched what came with the page,
+        // which a cache starts with, so that hydration doesn't fetch it again.
+        let kept = Kept {
+            value: Value::new((Whose::Token(current(&bearer_auth)), init_value)),
+            bearer_auth,
+            nothing,
+            forget: Rc::new(forget),
+        };
+
+        let for_token_now = Computed::from({
+            let kept = kept.clone();
+            move |context| kept.get(context)
+        });
+
+        // Once a reader sees there is nothing for the token, what is for another one goes, and
+        // the reader hears of that, and asks the server. Not at once, as the reader may be on a
+        // page left in the same transaction - f. ex. on logout - and gone by then.
+        let read = for_token_now.when_connect({
+            let for_token_now = for_token_now.clone();
+            let kept = kept.clone();
+            move || {
+                let kept = kept.clone();
+                for_token_now.clone().subscribe(move |value| {
+                    if value.is_none() {
+                        let kept = kept.clone();
+                        // An immediate, as a background tab runs a timeout a second or more late
+                        api_timers().set_immediate_and_detach(move || kept.renew());
+                    }
+                })
             }
         });
 
-        if !changed {
-            return;
-        }
-
-        let value_write = value_write.clone();
-        // In line with the wakes of the tasks (see `spawn`), so it comes before the response
-        // fetched with the new token. As a timeout of 0, it would come after it in a background
-        // tab, where the browser runs a timeout a second or more late, and forget it.
-        api_timers().set_immediate_and_detach(move || {
-            value_write.set(ApiResponse::Uninitialized);
-        });
-    });
-
-    DropResource::new(move || {
-        drop.off();
-    })
-}
-
-impl CacheValue {
-    pub fn new(init_value: ApiResponse, bearer_auth: Computed<Option<String>>) -> CacheValue {
-        let value = Value::new(init_value);
-
-        // The token this cache was last revalidated against.
-        //
-        // `subscribe` runs its callback once on subscription, before anything has changed, and
-        // discarding the value there would throw away exactly the thing that arrived with the
-        // page: a response the server had already fetched into `data-fetch-cache`. Every
-        // server-rendered `LazyCache` would then re-request on hydration, whether or not the
-        // application uses bearer auth at all.
-        //
-        // So the token is remembered rather than the first call being counted. It lives out
-        // here, not inside `when_connect`, because that closure runs again on every reconnect:
-        // a token that changed while this value was disconnected still has to be noticed.
-        let last_token: Rc<ValueMut<Option<Option<String>>>> = Rc::new(ValueMut::new(None));
-
-        let value_read = value.to_computed().when_connect({
-            let value = value.clone();
-            move || revalidate_on_new_token(&bearer_auth, &last_token, &value)
-        });
-
-        CacheValue { value, value_read }
+        CacheValue { kept, read }
     }
 
-    /// The value. A read in a transaction gives what the cell holds now, as with a [`Value`] -
-    /// also when the transaction has just set it. A computed or a subscription gets it as from
-    /// a [`Computed`], brought up to date by the wave.
-    pub fn get(&self, context: &Context) -> ApiResponse {
+    /// The value, if it is for the bearer token there is, `None` when it's for another one.
+    ///
+    /// A read in a transaction gives what the cell holds now, as with a [`Value`] - also when the
+    /// transaction has just set it. A computed or a subscription gets it as from a [`Computed`],
+    /// brought up to date by the wave. Given `None`, it gets the value again once what is for
+    /// another token is let go of, if it's still there then, so it shouldn't fetch before that.
+    pub fn get(&self, context: &Context) -> Option<T> {
         if context.is_tracking() {
-            // Through `value_read`: reading it keeps the token watched, and puts the reader two
+            // Through `read`: reading it keeps the token watched, and puts the reader two
             // computeds below the value, as deep as a `Router`'s render. The wave reaches nodes
             // level by level, so a write made first in a transaction - the address, when
             // leaving the page - then reaches that render before the readers of this cache
             // (see `crate::transaction`). Giving the cell's value here instead would make the
             // reader depend on a node the graph doesn't list as its parent.
-            self.value_read.get(context)
+            self.read.get(context)
         } else {
-            // Straight from the cell: `value_read` read in an open transaction still has the
-            // value from before its writes. A read outside of the graph's callbacks records no
+            // Straight from the cell: `read` read in an open transaction still has the value
+            // from before its writes. A read outside of the graph's callbacks records no
             // parent, so nothing depends on it.
-            self.value.get(context)
+            self.kept.get(context)
         }
     }
 
-    pub fn set(&self, value: ApiResponse) {
-        self.value.set(value);
+    /// Sets a value for the bearer token there is, f. ex. what the server answered to it, see
+    /// [`fetch_with_current_token`]. What the cache keeps for another one goes first.
+    pub fn set(&self, value: T) {
+        self.kept.set(value);
+    }
+
+    /// Sets what the app has itself, for whoever there is once this event is over: a bearer token
+    /// set just before, f. ex. on login, can't be read until then.
+    pub fn set_own(&self, value: T) {
+        self.kept.value.set((Whose::Current, value));
+
+        let kept = self.kept.clone();
+        api_timers().set_immediate_and_detach(move || {
+            let (whose, value) = transaction(|context| kept.value.get(context));
+            if whose == Whose::Current {
+                kept.set(value);
+            }
+        });
+    }
+
+    /// Sets another version of what [`Self::get`] gave, for the same user.
+    pub fn replace(&self, value: T) {
+        self.kept.value.change(|kept| kept.1 = value);
+    }
+
+    /// Lets go of what is for another bearer token than the one there is, f. ex. before something
+    /// for this one is put next to it.
+    pub fn renew(&self) {
+        self.kept.renew();
     }
 }

@@ -3,6 +3,7 @@
 
 mod autojsjson;
 mod bind;
+pub(crate) mod browser;
 mod browser_events_batching;
 mod css;
 mod dom;
