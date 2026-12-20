@@ -26,6 +26,12 @@
   previous user, with their optimistic edits.
 * Leaving a page and forgetting its `LazyListCache` in one transaction, the address first, no longer
   fetches the list again for the page left.
+* A `WsCollection` whose `AuthTokenProvider` gave no token yet stayed loading until the socket
+  connected again. Its `Subscribe` goes out as soon as there is a token now.
+* A `WsCollection` dropped in the event it was made in stayed subscribed on the server, as its
+  `Unsubscribe` went before its `Subscribe`.
+* A `WsSocket` subscribes on a new connection in the order the subscriptions were made, not in a
+  random one.
 
 ## 0.15.2 - 2026-12-10
 

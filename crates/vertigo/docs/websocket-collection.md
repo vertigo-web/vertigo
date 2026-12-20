@@ -228,9 +228,18 @@ The [`AuthTokenProvider`](crate::AuthTokenProvider) closure you pass to
 [`WsSocket::new`](crate::WsSocket::new) is consulted for the token sent with **every**
 `Subscribe` — both at subscribe time and again for each live subscription on reconnect.
 Have it read the *current* token from wherever your app keeps it (a reactive store, for
-instance) so a token refreshed mid-session is picked up. Returning `None` defers that
-subscribe — it is logged and skipped until a token exists. If the server needs no auth,
-pass `Rc::new(|| Some(String::new()))` (or `|| None` and have the server ignore it).
+instance) so a token refreshed mid-session is picked up.
+
+Returning `None`, for instance before the user logs in, makes the subscriptions wait, with
+their collections still loading. The closure is asked again after each
+[`transaction`](crate::transaction), so they go out as soon as the token is set. Asked
+that often, it should only read the token: a refresh of it started from the closure, for
+instance, would start again after each transaction. If the server needs no auth, pass
+`Rc::new(|| Some(String::new()))` — with `|| None` they would wait forever.
+
+A new token doesn't reach the subscriptions the server already has: until a reconnect they
+stay those of the token they were sent with. So when another user logs in, build the
+collections anew, or the socket with them.
 
 ---
 

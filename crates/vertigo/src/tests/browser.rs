@@ -1,6 +1,6 @@
 //! The browser, for the tests of code that asks it for something and goes on once it answers.
 //!
-//! What the app asks for - a request, a timer - is kept (`test_asked`) until the test
+//! What the app asks for - a request, a timer, a websocket - is kept (`test_asked`) until the test
 //! answers it, so it's the test that says what comes first. An answer comes as from the browser:
 //! through `command_from_js`, in an event of its own.
 
@@ -8,7 +8,7 @@ use crate::{
     JsJson, JsJsonSerialize,
     dev::{
         CallbackId, SsrFetchRequest, SsrFetchResponse, SsrFetchResponseContent,
-        command::{CommandForBrowser, CommandForWasm},
+        command::{CommandForBrowser, CommandForWasm, WebsocketMessageFromBrowser},
     },
     driver_module::api::api_command_wasm,
     external_api::safe_wrappers::test_asked,
@@ -114,5 +114,62 @@ pub fn request() -> Request {
             "expected one request, got {}",
             before + usize::from(last.is_some())
         ),
+    }
+}
+
+/// The websocket the app has opened.
+pub struct Websocket {
+    callback: CallbackId,
+}
+
+impl Websocket {
+    pub fn opened() -> Self {
+        let opened = take(|command| match command {
+            CommandForBrowser::WebsocketRegister { callback, .. } => Some(*callback),
+            _ => None,
+        });
+        match opened.as_slice() {
+            [callback] => Websocket {
+                callback: *callback,
+            },
+            other => panic!("expected one websocket, got {}", other.len()),
+        }
+    }
+
+    fn tell(&self, message: WebsocketMessageFromBrowser) {
+        event(CommandForWasm::Websocket {
+            callback: self.callback,
+            message: message.to_json(),
+        });
+    }
+
+    pub fn connect(&self) {
+        self.tell(WebsocketMessageFromBrowser::Connected);
+    }
+
+    pub fn disconnect(&self) {
+        self.tell(WebsocketMessageFromBrowser::Disconnected {
+            code: 1006,
+            reason: String::new(),
+            connected: true,
+        });
+    }
+
+    /// A message from the server.
+    pub fn receive(&self, message: JsJson) {
+        self.tell(WebsocketMessageFromBrowser::Message { message });
+    }
+
+    /// What the app has sent over it since the last call.
+    pub fn sent(&self) -> Vec<JsJson> {
+        settle();
+        take(|command| match command {
+            CommandForBrowser::WebsocketSendMessage { callback, message }
+                if *callback == self.callback =>
+            {
+                Some(message.clone())
+            }
+            _ => None,
+        })
     }
 }
