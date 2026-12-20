@@ -98,8 +98,8 @@ pub mod safe_wrappers {
         Rc::default()
     }
 
-    /// What the app asked of the browser and has no answer to yet - requests and timers - in
-    /// order. A test answers it with `tests::browser`.
+    /// What the app asked of the browser and has no answer to yet - requests, timers, websockets
+    /// and what it sent over them - in order. A test answers it with `tests::browser`.
     #[cfg(test)]
     #[store]
     pub fn test_asked() -> Rc<VecMut<CommandForBrowser>> {
@@ -253,14 +253,14 @@ pub mod safe_wrappers {
                         JsJson::Null
                     }
                     command @ (CommandForBrowser::FetchExec { .. }
+                    | CommandForBrowser::WebsocketRegister { .. }
+                    | CommandForBrowser::WebsocketSendMessage { .. }
                     | CommandForBrowser::TimerSet { .. }) => {
                         asked(command);
                         JsJson::Null
                     }
                     CommandForBrowser::SetStatus { .. }
-                    | CommandForBrowser::WebsocketRegister { .. }
                     | CommandForBrowser::WebsocketUnregister { .. }
-                    | CommandForBrowser::WebsocketSendMessage { .. }
                     | CommandForBrowser::TimerClear { .. }
                     | CommandForBrowser::AnimationFrameStart
                     | CommandForBrowser::AnimationFrameStop
