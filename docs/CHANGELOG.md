@@ -14,6 +14,18 @@
 
 * The messages the frames of a page sent before the app started come to `on_message` in the order
   they were sent. With more than one frame, all of one frame's came before those of the next.
+* A `LazyCache` with `bearer_auth` whose token came or changed while its request was on its way
+  kept the answer to the old one, f. ex. a 401 from before the login, or the data of the previous
+  user. It asks again with the new token now, five times at most - then it has an error.
+* A `LazyCache` fetched with one token and read with another, f. ex. after `refresh`, gave what it
+  had fetched with the old one: to a page shown after the change, and to a read in a transaction.
+* A value given to a `LazyCache` on the page with `optimistically_set` in the event that set a new
+  token, f. ex. on login, was dropped, and the cache asked the server again.
+* A `LazyListCache` with `bearer_auth` asks again once the token changes, as a `LazyCache` does -
+  also a token refreshed for the same user. It kept what it had, f. ex. a 401, or the rows of the
+  previous user, with their optimistic edits.
+* Leaving a page and forgetting its `LazyListCache` in one transaction, the address first, no longer
+  fetches the list again for the page left.
 
 ## 0.15.2 - 2026-12-10
 

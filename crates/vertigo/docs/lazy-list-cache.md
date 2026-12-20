@@ -220,6 +220,10 @@ is confirmed.
 
 - [`force_update`]`(with_loading)` re-fetches the list now.
 - [`forget`] resets to `Uninitialized` so the next read refetches.
+- With [`bearer_auth`](crate::RequestBuilder::bearer_auth), a new token does the same: the
+  rows it has are for the previous one, and none of them shows from then on, nor their
+  optimistic edits. An answer on its way then is dropped, and the request goes again with the
+  new token. An item set with [`optimistically_set_item`] after the change is for the new one.
 - On a successful response, `apply_response` (internal) updates `original`s,
   inserts new keys, drops keys no longer returned, and **clears all placeholder
   markers** — the server response is treated as the source of truth. Active

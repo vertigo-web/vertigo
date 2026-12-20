@@ -114,6 +114,28 @@ impl RequestBuilder {
         self.bearer_auth.clone()
     }
 
+    /// The token to send in the `Authorization` header, as `Bearer ...` - with `None` the request
+    /// goes without it. A [`Computed`] for one that comes later, f. ex. with the login, or changes.
+    ///
+    /// A [`LazyCache`] or a [`LazyListCache`] keeps what it fetched for that token only. With
+    /// another one - also one refreshed for the same user - it has nothing until it asks with the
+    /// new token: one on the page is loading again and asks, and one that isn't does so when it's
+    /// read. An answer still on its way then is dropped, and the request goes again - five times
+    /// at most, as a token changing more often than the server answers would have it go forever.
+    /// Then the cache has an error.
+    ///
+    /// ```rust
+    /// use vertigo::{RequestBuilder, Value};
+    ///
+    /// let token = Value::new(None::<String>);
+    ///
+    /// let orders = RequestBuilder::get("/api/orders")
+    ///     .bearer_auth(token.to_computed())
+    ///     .lazy_cache(|status, body| (status == 200).then(|| body.into::<Vec<String>>()));
+    ///
+    /// // The user logs in: what the server refused a guest is asked for again
+    /// token.set(Some("abc".to_string()));
+    /// ```
     #[must_use]
     pub fn bearer_auth(mut self, token: impl Into<Computed<Option<String>>>) -> Self {
         self.bearer_auth = token.into();

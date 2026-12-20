@@ -3,10 +3,10 @@ use std::{fmt::Debug, marker::PhantomData, rc::Rc};
 use crate::{
     Computed, Context, DomNode, Instant, JsJsonDeserialize, RequestResponse, Resource, ToComputed,
     dev::SsrFetchRequest,
-    driver_module::api::{api_fetch, api_fetch_cache},
+    driver_module::api::api_fetch_cache,
     fetch::{
         api_response::{ApiResponse, Payload},
-        cache_value::CacheValue,
+        cache_value::{CacheValue, fetch_with_current_token},
     },
     get_driver,
     struct_mut::ValueMut,
@@ -128,13 +128,17 @@ impl<T: PartialEq> LazyCache<T> {
     /// The cache will not auto-refresh until explicitly refreshed via [`force_update`](LazyCache::force_update)
     /// or TTL expires.
     ///
+    /// With [`bearer_auth`](crate::RequestBuilder::bearer_auth), the value is for whoever has the
+    /// token once the event is over - f. ex. for the user who has just logged in, when it's set
+    /// together with their token.
+    ///
     /// Typical optimistic update workflow:
     /// 1. Call `set_optimistic(new_state)` — UI updates immediately
     /// 2. Send the mutation request to the server
     /// 3. On success, call `force_update(false)` to silently reconcile with real server state
     /// 4. On failure, call `force_update(true)` to reload with a loading indicator
     pub fn optimistically_set(&self, value: T) {
-        self.cache.set_ready(Payload::new(value));
+        self.cache.set_own(Payload::new(value));
     }
 
     /// Mutates the optimistic value in the cache.
@@ -149,7 +153,7 @@ impl<T: PartialEq> LazyCache<T> {
         if let Resource::Ready(current_value) = typed::<T>(self.cache.current()) {
             let mut new_value = (*current_value).clone();
             modify(&mut new_value);
-            self.cache.set_ready(Payload::new(new_value));
+            self.cache.replace_ready(Payload::new(new_value));
         }
     }
 
@@ -206,7 +210,7 @@ fn wrong_type() -> String {
 #[derive(Clone)]
 struct Cache {
     id: u64,
-    value: CacheValue,
+    value: CacheValue<ApiResponse>,
     queued: Rc<ValueMut<bool>>,
     request: Rc<RequestBuilder>,
     map_response: Rc<dyn Fn(u32, ResponseBody) -> MapResponse<Payload>>,
@@ -226,7 +230,12 @@ impl Cache {
 
         Self {
             id: get_unique_id(),
-            value: CacheValue::new(init_value, request.get_bearer_auth()),
+            value: CacheValue::new(
+                init_value,
+                ApiResponse::Uninitialized,
+                || {},
+                request.get_bearer_auth(),
+            ),
             queued: Rc::new(ValueMut::new(false)),
             request: Rc::new(request),
             map_response,
@@ -236,25 +245,37 @@ impl Cache {
     fn get(&self, context: &Context) -> Resource<Payload> {
         let api_response = self.value.get(context);
 
-        if !self.queued.get() && api_response.needs_update() {
+        // Another user's: a computed gets the value again once that's gone, and asks then
+        let needs_update = match &api_response {
+            Some(api_response) => api_response.needs_update(),
+            None => !context.is_tracking(),
+        };
+        if !self.queued.get() && needs_update {
             self.update(false, false);
         }
 
-        api_response.get_value()
+        value_of(api_response)
     }
 
     /// The value now, outside of any reactive context.
     fn current(&self) -> Resource<Payload> {
-        transaction(|context| self.value.get(context)).get_value()
+        value_of(transaction(|context| self.value.get(context)))
     }
 
     fn forget(&self) {
         self.value.set(ApiResponse::Uninitialized);
     }
 
-    fn set_ready(&self, value: Payload) {
+    /// A value of the app's own, see [`LazyCache::optimistically_set`].
+    fn set_own(&self, value: Payload) {
         self.value
-            .set(ApiResponse::new(Resource::Ready(value), None));
+            .set_own(ApiResponse::new(Resource::Ready(value), None));
+    }
+
+    /// A changed version of the value there is, for whoever it was for.
+    fn replace_ready(&self, value: Payload) {
+        self.value
+            .replace(ApiResponse::new(Resource::Ready(value), None));
     }
 
     fn update(&self, with_loading: bool, force: bool) {
@@ -274,7 +295,7 @@ impl Cache {
 
             let api_response = transaction(|context| self_clone.value.get(context));
 
-            if force || api_response.needs_update() {
+            if force || api_response.is_none_or(|api_response| api_response.needs_update()) {
                 self_clone.fetch(with_loading).await;
             }
 
@@ -303,7 +324,8 @@ impl Cache {
             self.value.set(ApiResponse::new_loading());
         }
 
-        let (response, expiry) = fetch_response(&self.request).await;
+        let response = fetch_with_current_token(&self.request).await;
+        let expiry = expiry(&self.request);
         let new_value = into_resource(response.into(self.map_response.as_ref()));
 
         self.value.set(ApiResponse::new(new_value, expiry));
@@ -317,13 +339,6 @@ fn cached_response(request: &RequestBuilder) -> Option<(RequestResponse, Option<
     Some((RequestResponse::new(ssr_request, response), expiry(request)))
 }
 
-/// Sends `request` and waits for the response, and tells when it expires.
-async fn fetch_response(request: &RequestBuilder) -> (RequestResponse, Option<Instant>) {
-    let ssr_request = as_sent(request);
-    let result = api_fetch().fetch(ssr_request.clone()).await;
-    (RequestResponse::new(ssr_request, result), expiry(request))
-}
-
 /// `request` as it is sent, its bearer token included. A cache looks up what the server fetched
 /// by this too, so one with a token doesn't start with what a guest was given.
 fn as_sent(request: &RequestBuilder) -> SsrFetchRequest {
@@ -334,6 +349,11 @@ fn expiry(request: &RequestBuilder) -> Option<Instant> {
     request
         .get_ttl()
         .map(|ttl| get_driver().now().add_duration(ttl))
+}
+
+/// What a cache shows of `api_response`, which is `None` for another bearer token.
+fn value_of(api_response: Option<ApiResponse>) -> Resource<Payload> {
+    api_response.map_or(Resource::Loading, |api_response| api_response.get_value())
 }
 
 fn into_resource(value: Result<Payload, String>) -> Resource<Payload> {
@@ -423,10 +443,13 @@ impl<T: PartialEq + JsJsonDeserialize> LazyCache<T> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
+
     use super::*;
     use crate::dev::{SsrFetchResponse, SsrFetchResponseContent};
-    use crate::driver_module::api::api_timers;
-    use crate::{JsJson, Value};
+    use crate::driver_module::api::{api_fetch, api_timers};
+    use crate::tests::browser::{request, requests, settle};
+    use crate::{DropResource, JsJson, JsJsonSerialize, Value};
 
     #[tokio::test]
     async fn test_lazy_cache_optimistically_set() {
@@ -812,6 +835,273 @@ mod tests {
                 assert_eq!(call_count.get(), 2);
             })
             .await;
+    }
+
+    /// The text of whoever has the token.
+    fn cache_of(token: &Value<Option<String>>) -> LazyCache<String> {
+        RequestBuilder::get("https://test.com/api")
+            .bearer_auth(token.to_computed())
+            .lazy_cache(|status, body| (status == 200).then(|| body.into::<String>()))
+    }
+
+    /// A page shown before the login: its request goes without a token, which comes before the
+    /// answer does.
+    #[test]
+    fn test_lazy_cache_asks_again_when_the_token_comes_before_the_answer() {
+        let token = Value::new(None);
+        let cache = cache_of(&token);
+        let _shown = cache.to_computed().subscribe(|_| {});
+
+        let guest = request();
+        assert_eq!(guest.authorization(), None);
+        token.set(Some("member".to_string()));
+        guest.answer(401, JsJson::Null);
+
+        let member = request();
+        assert_eq!(member.authorization(), Some("Bearer member"));
+        transaction(|context| assert_eq!(cache.get(context), Resource::Loading));
+
+        member.answer(200, "for the member".to_string().to_json());
+        transaction(|context| {
+            assert_eq!(
+                cache.get(context),
+                Resource::Ready(Rc::new("for the member".to_string()))
+            );
+        });
+        assert!(requests().is_empty(), "one request was enough");
+    }
+
+    /// Bob logs in while Ann's data is being refreshed.
+    #[test]
+    fn test_lazy_cache_refresh_brings_nothing_of_the_user_before() {
+        let token = Value::new(Some("ann".to_string()));
+        let cache = cache_of(&token);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let _shown = cache.to_computed().subscribe({
+            let seen = seen.clone();
+            move |value| seen.borrow_mut().push(value)
+        });
+        request().answer(200, "ann 1".to_string().to_json());
+
+        let refreshed = Rc::new(Cell::new(false));
+        get_driver().spawn({
+            let cache = cache.clone();
+            let refreshed = refreshed.clone();
+            async move {
+                cache.refresh().await;
+                refreshed.set(true);
+            }
+        });
+        let for_ann = request();
+        seen.borrow_mut().clear();
+
+        token.set(Some("bob".to_string()));
+        for_ann.answer(200, "ann 2".to_string().to_json());
+        assert!(!refreshed.get(), "the answer for Bob isn't there yet");
+
+        let for_bob = request();
+        assert_eq!(for_bob.authorization(), Some("Bearer bob"));
+        for_bob.answer(200, "bob 1".to_string().to_json());
+        assert!(refreshed.get());
+        assert_eq!(
+            *seen.borrow(),
+            [
+                Resource::Loading,
+                Resource::Ready(Rc::new("bob 1".to_string()))
+            ]
+        );
+    }
+
+    /// An app of before may forget the cache on a new token itself. From a subscription that's
+    /// refused, with an error, and the cache forgets on its own.
+    #[test]
+    fn test_lazy_cache_asks_again_whatever_the_app_does_on_a_new_token() {
+        let token = Value::new(Some("ann".to_string()));
+        let cache = cache_of(&token);
+        let _app = token.to_computed().subscribe({
+            let cache = cache.clone();
+            move |_| cache.forget()
+        });
+        let _shown = cache.to_computed().subscribe(|_| {});
+        request().answer(200, "ann 1".to_string().to_json());
+
+        token.set(Some("bob".to_string()));
+        assert_eq!(request().authorization(), Some("Bearer bob"));
+    }
+
+    type Seen = Rc<RefCell<Vec<Resource<Rc<String>>>>>;
+
+    /// A page showing the cache, and what it got, in turn.
+    fn show(cache: &LazyCache<String>) -> (DropResource, Seen) {
+        let seen = Seen::default();
+        let page = cache.to_computed().subscribe({
+            let seen = seen.clone();
+            move |value| seen.borrow_mut().push(value)
+        });
+        (page, seen)
+    }
+
+    fn text(text: &str) -> Resource<Rc<String>> {
+        Resource::Ready(Rc::new(text.to_string()))
+    }
+
+    /// Fetched ahead for Ann, f. ex. by `refresh`, and first shown to Bob.
+    #[test]
+    fn test_lazy_cache_shows_nothing_fetched_for_another_user() {
+        let token = Value::new(Some("ann".to_string()));
+        let cache = cache_of(&token);
+        cache.force_update(false);
+        request().answer(200, "ann 1".to_string().to_json());
+
+        token.set(Some("bob".to_string()));
+        let (shown, seen) = show(&cache);
+        let for_bob = request();
+        assert_eq!(for_bob.authorization(), Some("Bearer bob"));
+        for_bob.answer(200, "bob 1".to_string().to_json());
+        assert_eq!(
+            *seen.borrow(),
+            [Resource::Loading, text("bob 1")],
+            "not even for a moment"
+        );
+        drop(shown);
+
+        // Ann is back, and what is fetched for her while nothing shows it is hers
+        token.set(Some("ann".to_string()));
+        cache.force_update(false);
+        request().answer(200, "ann 2".to_string().to_json());
+        let _shown = cache.to_computed().subscribe(|_| {});
+        assert!(requests().is_empty(), "it has what it needs");
+        transaction(|context| {
+            assert_eq!(
+                cache.get(context),
+                Resource::Ready(Rc::new("ann 2".to_string()))
+            );
+        });
+    }
+
+    /// Fetched for Ann, and read in a transaction once Bob has logged in, without being shown.
+    #[test]
+    fn test_lazy_cache_gives_a_read_nothing_fetched_for_another_user() {
+        let token = Value::new(Some("ann".to_string()));
+        let cache = cache_of(&token);
+        cache.force_update(false);
+        request().answer(200, "ann 1".to_string().to_json());
+
+        token.set(Some("bob".to_string()));
+        transaction(|context| assert_eq!(cache.get(context), Resource::Loading));
+        let for_bob = request();
+        assert_eq!(for_bob.authorization(), Some("Bearer bob"));
+        for_bob.answer(200, "bob 1".to_string().to_json());
+        transaction(|context| assert_eq!(cache.get(context), text("bob 1")));
+    }
+
+    /// The app has the profile of whoever logs in from the answer to the login, and sets it with
+    /// their token, in one event.
+    #[test]
+    fn test_lazy_cache_keeps_what_the_app_sets_on_login() {
+        for shown_before in [false, true] {
+            let token = Value::new(None);
+            let cache = cache_of(&token);
+            let before = shown_before.then(|| {
+                let page = cache.to_computed().subscribe(|_| {});
+                request().answer(401, JsJson::Null);
+                page
+            });
+
+            transaction(|_| {
+                token.set(Some("bob".to_string()));
+                cache.optimistically_set("bob's".to_string());
+                cache.optimistically_change(|profile| profile.push_str(", changed"));
+            });
+            let (_shown, seen) = show(&cache);
+            assert!(
+                requests().is_empty(),
+                "asked the server, shown before: {shown_before}"
+            );
+            assert_eq!(*seen.borrow(), [text("bob's, changed")]);
+            drop(before);
+
+            // It's Bob's only
+            token.set(Some("carol".to_string()));
+            assert_eq!(request().authorization(), Some("Bearer carol"));
+        }
+    }
+
+    /// Bob's answer has come, and the page is shown before the task waiting for it takes it in.
+    #[test]
+    fn test_lazy_cache_keeps_an_answer_that_comes_before_it_is_shown() {
+        let token = Value::new(Some("ann".to_string()));
+        let cache = cache_of(&token);
+        cache.force_update(false);
+        request().answer(200, "ann 1".to_string().to_json());
+
+        token.set(Some("bob".to_string()));
+        cache.force_update(false);
+        request().arrive(200, "bob 1".to_string().to_json());
+        let (_shown, seen) = show(&cache);
+        settle();
+
+        assert!(requests().is_empty(), "asked again");
+        assert_eq!(*seen.borrow(), [Resource::Loading, text("bob 1")]);
+    }
+
+    /// The token changes each time before the answer comes, so the cache gives up at last.
+    #[test]
+    fn test_lazy_cache_gives_up_when_the_token_changes_during_each_request() {
+        let token = Value::new(Some("t0".to_string()));
+        let cache = cache_of(&token);
+        let refreshed = Rc::new(Cell::new(false));
+        get_driver().spawn({
+            let cache = cache.clone();
+            let refreshed = refreshed.clone();
+            async move {
+                cache.refresh().await;
+                refreshed.set(true);
+            }
+        });
+
+        for at in 1..=5 {
+            let sent = request();
+            token.set(Some(format!("t{at}")));
+            sent.answer(200, "of the same user".to_string().to_json());
+        }
+
+        assert!(refreshed.get());
+        assert!(requests().is_empty(), "asked again");
+        transaction(|context| assert!(matches!(cache.get(context), Resource::Error(_))));
+    }
+
+    /// Logging out leaves the page, and the app sets the token first, so that the page reacts
+    /// before the router's render takes it away. It doesn't ask the server as a guest on its way
+    /// out.
+    #[test]
+    fn test_lazy_cache_left_page_does_not_ask_with_the_token_of_the_logout() {
+        let token = Value::new(Some("ann".to_string()));
+        let cache = cache_of(&token);
+
+        // As `Router` builds it with `Value::with_connect`, and an app maps it
+        let route = Value::new(1);
+        let page_of_route = route
+            .to_computed()
+            .when_connect(|| DropResource::new(|| {}))
+            .map(|route| route);
+        let page = Rc::new(RefCell::new(None));
+        let _router = page_of_route.subscribe({
+            let cache = cache.clone();
+            move |route| {
+                let new_page = (route == 1).then(|| cache.to_computed().subscribe(|_| {}));
+                let old = page.replace(new_page);
+                drop(old);
+            }
+        });
+        request().answer(200, "ann 1".to_string().to_json());
+
+        transaction(|_| {
+            token.set(None);
+            route.set(2);
+        });
+
+        assert!(requests().is_empty(), "the page left asked");
     }
 
     #[tokio::test]

@@ -2,8 +2,11 @@ use std::{collections::HashSet, rc::Rc};
 
 use crate::{
     Computed, Context, DomNode, JsJsonDeserialize, RequestResponse, Resource, Value,
-    driver_module::api::{api_fetch, api_fetch_cache},
-    fetch::request_builder::{RequestBuilder, ResponseBody},
+    driver_module::api::api_fetch_cache,
+    fetch::{
+        cache_value::{CacheValue, fetch_with_current_token},
+        request_builder::{RequestBuilder, ResponseBody},
+    },
     get_driver,
     render::collection::CollectionKey,
     struct_mut::{HashMapMut, ValueMut},
@@ -127,7 +130,7 @@ enum ListCacheState {
 /// ```
 pub struct LazyListCache<T: CollectionKey + 'static> {
     id: u64,
-    state: Value<ListCacheState>,
+    state: CacheValue<ListCacheState>,
     /// Insertion-ordered list of currently-visible keys: keys from the last server response plus
     /// any keys that were inserted optimistically and have not been rolled back. Reactive, so
     /// consumers (e.g. [`granular`](LazyListCache::granular)) re-evaluate when items are added,
@@ -203,7 +206,8 @@ impl<T: CollectionKey> LazyListCache<T> {
         map_response: impl Fn(u32, ResponseBody) -> MapResponse<Vec<T::Value>> + 'static,
     ) -> Self {
         let list_map_response: MapResponseCallback<Vec<T::Value>> = Rc::new(map_response);
-        let items = HashMapMut::new();
+        let items = Rc::new(HashMapMut::new());
+        let optimistic_placeholders = Rc::new(HashMapMut::new());
 
         // The initial values are passed to `Value::new` rather than set afterwards, as `new` can be
         // called inside a computed or a render, where setting a value is not allowed.
@@ -230,18 +234,38 @@ impl<T: CollectionKey> LazyListCache<T> {
             }
         };
 
+        let keys = Value::new(keys);
+
+        // The rows of another user go with the state, and their optimistic edits with them
+        let forget = {
+            let items = items.clone();
+            let keys = keys.clone();
+            let optimistic_placeholders = optimistic_placeholders.clone();
+            move || {
+                // Dropped once the maps are let go
+                let _rows = items.mem_replace(Default::default());
+                let _placeholders = optimistic_placeholders.mem_replace(Default::default());
+                keys.set(Vec::new());
+            }
+        };
+
         LazyListCache {
             id: get_unique_id(),
-            state: Value::new(state),
-            keys: Value::new(keys),
-            items: Rc::new(items),
+            state: CacheValue::new(
+                state,
+                ListCacheState::Uninitialized,
+                forget,
+                request.get_bearer_auth(),
+            ),
+            keys,
+            items,
             list_queued: Rc::new(ValueMut::new(false)),
             list_request: Rc::new(request),
             list_map_response,
             item_request: None,
             item_map_response: None,
             item_queued: Rc::new(HashMapMut::new()),
-            optimistic_placeholders: Rc::new(HashMapMut::new()),
+            optimistic_placeholders,
         }
     }
 
@@ -277,9 +301,8 @@ impl<T: CollectionKey> LazyListCache<T> {
 
         let self_clone = self.clone();
         get_driver().spawn(async move {
-            let request = transaction(|context| req_fn(&key).to_request_context(context));
-            let result = api_fetch().fetch(request.clone()).await;
-            let new_value = RequestResponse::new(request, result).into(resp_fn.as_ref());
+            let response = fetch_with_current_token(&req_fn(&key)).await;
+            let new_value = response.into(resp_fn.as_ref());
 
             if let Ok(item) = new_value {
                 let item_key = T::get_key(&item);
@@ -313,16 +336,12 @@ impl<T: CollectionKey> LazyListCache<T> {
     /// without an active override fall back to their server-confirmed `original` — matching
     /// [`get_by_key`](Self::get_by_key) applied across the whole list.
     pub fn get(&self, context: &Context) -> Resource<Rc<Vec<T::Value>>> {
-        let state = self.state.get(context);
-
-        if state == ListCacheState::Uninitialized && !self.list_queued.get() {
-            self.update(false, false);
-        }
-
-        match state {
-            ListCacheState::Uninitialized | ListCacheState::Loading => Resource::Loading,
-            ListCacheState::Error(e) => Resource::Error(e),
-            ListCacheState::Ready => {
+        match self.read_state(context) {
+            None | Some(ListCacheState::Uninitialized | ListCacheState::Loading) => {
+                Resource::Loading
+            }
+            Some(ListCacheState::Error(e)) => Resource::Error(e),
+            Some(ListCacheState::Ready) => {
                 let keys = self.keys.get(context);
                 let list = keys
                     .iter()
@@ -364,16 +383,12 @@ impl<T: CollectionKey> LazyListCache<T> {
     where
         F: Fn(&T::Value) -> bool + Clone + 'static,
     {
-        let state = self.state.get(ctx);
-
-        if state == ListCacheState::Uninitialized && !self.list_queued.get() {
-            self.update(false, false);
-        }
-
-        match state {
-            ListCacheState::Uninitialized | ListCacheState::Loading => Resource::Loading,
-            ListCacheState::Error(e) => Resource::Error(e),
-            ListCacheState::Ready => {
+        match self.read_state(ctx) {
+            None | Some(ListCacheState::Uninitialized | ListCacheState::Loading) => {
+                Resource::Loading
+            }
+            Some(ListCacheState::Error(e)) => Resource::Error(e),
+            Some(ListCacheState::Ready) => {
                 let keys = self.keys.get(ctx);
                 let items = self.items.clone();
                 let list = keys
@@ -407,11 +422,10 @@ impl<T: CollectionKey> LazyListCache<T> {
     /// Get one item by key. Returns the active override when set, otherwise the original.
     /// Returns `Resource::Loading` when the list has not yet loaded (unless an override is set).
     pub fn get_by_key(&self, context: &Context, key: &T::Key) -> Resource<Rc<T::Value>> {
-        let state = self.state.get(context);
-
-        if state == ListCacheState::Uninitialized && !self.list_queued.get() {
-            self.update(false, false);
-        }
+        // Nothing of another user's shows, not even an optimistic edit
+        let Some(state) = self.read_state(context) else {
+            return Resource::Loading;
+        };
 
         // Override wins regardless of fetch state.
         match self
@@ -438,6 +452,23 @@ impl<T: CollectionKey> LazyListCache<T> {
         }
     }
 
+    /// The state, `None` while it's for another bearer token, for a read in `context` - after
+    /// which the list is fetched if there is none.
+    fn read_state(&self, context: &Context) -> Option<ListCacheState> {
+        let state = self.state.get(context);
+
+        // Another user's: a computed gets the state again once that's gone, and asks then
+        let needs_update = match &state {
+            Some(state) => *state == ListCacheState::Uninitialized,
+            None => !context.is_tracking(),
+        };
+        if needs_update && !self.list_queued.get() {
+            self.update(false, false);
+        }
+
+        state
+    }
+
     /// Clear the cache so it will refetch on next access.
     pub fn forget(&self) {
         self.state.set(ListCacheState::Uninitialized);
@@ -453,6 +484,9 @@ impl<T: CollectionKey> LazyListCache<T> {
     /// a placeholder entry is created and the key is appended to the ordered key list so the item
     /// becomes immediately visible to consumers iterating the list.
     pub fn optimistically_set_item(&self, item: T::Value) {
+        // An edit of the user there is doesn't go among the rows of the one before
+        self.state.renew();
+
         let key = T::get_key(&item);
         let updated = self.items.must_change(&key, |list_item| {
             list_item.override_val.set(Some(Some(item.clone())))
@@ -646,25 +680,18 @@ impl<T: CollectionKey> LazyListCache<T> {
 
         get_driver().spawn(async move {
             let state = transaction(|ctx| self_clone.state.get(ctx));
-            let needs_fetch = force || state == ListCacheState::Uninitialized;
+            let needs_fetch = force || matches!(state, None | Some(ListCacheState::Uninitialized));
 
             if needs_fetch {
                 self_clone.state.set(ListCacheState::Loading);
 
-                let request = transaction(|context| {
-                    self_clone
-                        .list_request
-                        .as_ref()
-                        .clone()
-                        .to_request_context(context)
-                });
-
-                let result = api_fetch().fetch(request.clone()).await;
-                let new_value = RequestResponse::new(request, result)
-                    .into(self_clone.list_map_response.as_ref());
+                let response = fetch_with_current_token(&self_clone.list_request).await;
+                let new_value = response.into(self_clone.list_map_response.as_ref());
 
                 match new_value {
                     Ok(items_vec) => {
+                        // The rows of the token there was before, if it changed meanwhile, go
+                        self_clone.state.renew();
                         self_clone.apply_response(items_vec);
                         self_clone.state.set(ListCacheState::Ready);
                     }
@@ -728,10 +755,13 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
     use super::*;
     use crate::{
         JsJson, Resource,
         driver_module::api::{ssr_fetched, ssr_fetched_request},
+        tests::browser::{request, requests},
         transaction,
     };
 
@@ -1556,6 +1586,268 @@ mod tests {
 
         transaction(|ctx| assert_eq!(member.get(ctx), Resource::Loading));
         assert!(member.list_queued.get());
+    }
+
+    /// The list of whoever has the token.
+    fn cache_of(token: &Value<Option<String>>) -> LazyListCache<ItemKey> {
+        make_parsing_cache_for(RequestBuilder::get(SSR_URL).bearer_auth(token.to_computed()))
+    }
+
+    fn names_in(cache: &LazyListCache<ItemKey>) -> Vec<String> {
+        get_list(cache)
+            .iter()
+            .map(|item| item.name.clone())
+            .collect()
+    }
+
+    /// Shown for the first time, it keeps the list the server fetched: the token it starts to
+    /// watch then isn't a new one.
+    #[test]
+    fn test_keeps_list_fetched_during_ssr_when_shown() {
+        ssr_fetched_request(
+            RequestBuilder::get(SSR_URL).to_request(Some("member".to_string())),
+            200,
+            names(&["One", "Two"]),
+        );
+
+        let member = cache_of(&Value::new(Some("member".to_string())));
+        let _shown = member.to_computed().subscribe(|_| {});
+
+        assert!(requests().is_empty(), "asked the server again");
+        assert_eq!(names_in(&member), ["One", "Two"]);
+    }
+
+    /// A page shown before the login: the server refuses, and then the token comes.
+    #[test]
+    fn test_asks_again_with_a_token_that_comes_after_the_answer() {
+        let token = Value::new(None);
+        let cache = cache_of(&token);
+        let _shown = cache.to_computed().subscribe(|_| {});
+
+        request().answer(401, JsJson::Null);
+        transaction(|ctx| assert!(matches!(cache.get(ctx), Resource::Error(_))));
+
+        token.set(Some("member".to_string()));
+        let member = request();
+        assert_eq!(member.authorization(), Some("Bearer member"));
+        member.answer(200, names(&["One", "Two"]));
+
+        assert_eq!(names_in(&cache), ["One", "Two"]);
+        assert!(requests().is_empty(), "one request was enough");
+    }
+
+    #[test]
+    fn test_asks_again_with_a_token_that_comes_before_the_answer() {
+        let token = Value::new(None);
+        let cache = cache_of(&token);
+        let _shown = cache.to_computed().subscribe(|_| {});
+
+        let guest = request();
+        token.set(Some("member".to_string()));
+        guest.answer(401, JsJson::Null);
+
+        let member = request();
+        assert_eq!(member.authorization(), Some("Bearer member"));
+        transaction(|ctx| assert_eq!(cache.get(ctx), Resource::Loading));
+        member.answer(200, names(&["One"]));
+
+        assert_eq!(names_in(&cache), ["One"]);
+        assert!(requests().is_empty(), "one request was enough");
+    }
+
+    /// Bob logs in after Ann: her rows go at once, not when his come.
+    #[test]
+    fn test_shows_no_rows_of_the_user_before() {
+        let token = Value::new(Some("ann".to_string()));
+        let cache = cache_of(&token);
+        let _shown = cache.to_computed().subscribe(|_| {});
+        request().answer(200, names(&["Ann's"]));
+        assert_eq!(names_in(&cache), ["Ann's"]);
+
+        token.set(Some("bob".to_string()));
+        let for_bob = request();
+        transaction(|ctx| {
+            assert_eq!(cache.get(ctx), Resource::Loading);
+            assert_eq!(cache.get_by_key(ctx, &1), Resource::Loading);
+        });
+
+        for_bob.answer(200, names(&["Bob's"]));
+        assert_eq!(names_in(&cache), ["Bob's"]);
+    }
+
+    /// Ann's edit is still on its way to the server when Bob logs in.
+    #[test]
+    fn test_shows_no_optimistic_edit_of_the_user_before() {
+        let token = Value::new(Some("ann".to_string()));
+        let cache = cache_of(&token);
+        let _shown = cache.to_computed().subscribe(|_| {});
+        request().answer(200, names(&["Ann's"]));
+        cache.optimistically_set_item(Item {
+            id: 1,
+            name: "Ann's draft".to_string(),
+        });
+
+        token.set(Some("bob".to_string()));
+        let for_bob = request();
+        transaction(|ctx| assert_eq!(cache.get_by_key(ctx, &1), Resource::Loading));
+
+        for_bob.answer(200, names(&["Bob's"]));
+        assert_eq!(names_in(&cache), ["Bob's"]);
+    }
+
+    /// Bob adds a row after his login, to a list fetched for Ann and not shown since.
+    #[test]
+    fn test_keeps_an_optimistic_row_of_the_user_there_is() {
+        let token = Value::new(Some("ann".to_string()));
+        let cache = cache_of(&token);
+        cache.force_update(false);
+        request().answer(200, names(&["Ann's"]));
+
+        token.set(Some("bob".to_string()));
+        let draft = Item {
+            id: 7,
+            name: "Bob's draft".to_string(),
+        };
+        cache.optimistically_set_item(draft.clone());
+        let _shown = cache.to_computed().subscribe(|_| {});
+
+        transaction(|ctx| {
+            assert_eq!(cache.get_by_key(ctx, &7), Resource::Ready(Rc::new(draft)));
+            assert_eq!(cache.get_by_key(ctx, &1), Resource::Loading);
+        });
+        assert_eq!(request().authorization(), Some("Bearer bob"));
+    }
+
+    /// Fetched again while nothing shows it, and Bob logs in before the answer comes.
+    #[test]
+    fn test_takes_the_rows_for_a_token_that_comes_during_a_fetch() {
+        let token = Value::new(Some("ann".to_string()));
+        let cache = cache_of(&token);
+        cache.force_update(false);
+        request().answer(200, names(&["Ann's"]));
+
+        cache.force_update(false);
+        let for_ann = request();
+        token.set(Some("bob".to_string()));
+        for_ann.answer(200, names(&["Ann's"]));
+        request().answer(200, names(&["Bob's"]));
+
+        assert_eq!(names_in(&cache), ["Bob's"]);
+    }
+
+    /// Fetched for Ann, and read by Bob: in a transaction, and then on a page.
+    #[test]
+    fn test_gives_no_rows_fetched_for_another_user() {
+        let token = Value::new(Some("ann".to_string()));
+        let cache = cache_of(&token);
+        cache.force_update(false);
+        request().answer(200, names(&["Ann's"]));
+
+        token.set(Some("bob".to_string()));
+        transaction(|ctx| assert_eq!(cache.get(ctx), Resource::Loading));
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let _shown = cache.to_computed().subscribe({
+            let seen = seen.clone();
+            move |list| seen.borrow_mut().push(list)
+        });
+        let for_bob = request();
+        assert_eq!(for_bob.authorization(), Some("Bearer bob"));
+        for_bob.answer(200, names(&["Bob's"]));
+
+        let bobs = Item {
+            id: 1,
+            name: "Bob's".to_string(),
+        };
+        assert_eq!(
+            *seen.borrow(),
+            [Resource::Loading, Resource::Ready(Rc::new(vec![bobs]))]
+        );
+    }
+
+    /// An item asked for with Ann's token, which comes once Bob has logged in.
+    #[test]
+    fn test_puts_no_item_of_the_user_before_in_the_list() {
+        let token = Value::new(Some("ann".to_string()));
+        let cache = cache_of(&token).with_item_fetch(
+            {
+                let token = token.clone();
+                move |key| {
+                    RequestBuilder::get(format!("{SSR_URL}/{key}")).bearer_auth(token.to_computed())
+                }
+            },
+            |status, body| {
+                (status == 200).then(|| body.into::<String>().map(|name| Item { id: 7, name }))
+            },
+        );
+        let _shown = cache.to_computed().subscribe(|_| {});
+        request().answer(200, names(&["Ann's"]));
+
+        cache.fetch_item(7);
+        let anns_item = request();
+        token.set(Some("bob".to_string()));
+        anns_item.answer(200, JsJson::String("Ann's item".to_string()));
+
+        let for_bob = requests();
+        assert!(
+            for_bob
+                .iter()
+                .all(|request| request.authorization() == Some("Bearer bob"))
+        );
+        let (items, lists): (Vec<_>, Vec<_>) = for_bob
+            .into_iter()
+            .partition(|request| request.url().ends_with("/7"));
+        assert_eq!((items.len(), lists.len()), (1, 1));
+
+        for list in lists {
+            list.answer(200, names(&["Bob's"]));
+        }
+        assert_eq!(names_in(&cache), ["Bob's"]);
+
+        for item in items {
+            item.answer(200, JsJson::String("Bob's item".to_string()));
+        }
+        assert_eq!(names_in(&cache), ["Bob's", "Bob's item"]);
+    }
+
+    /// `vertigo::transaction` docs, the same as for a `LazyCache`: leaving a page and forgetting
+    /// its data in one transaction, the address goes first, so the router's render replaces the
+    /// page before the page reacts to the forgotten data.
+    #[test]
+    fn test_left_page_does_not_react_when_the_address_is_written_first() {
+        let cache = make_cache();
+        seed(&cache);
+
+        // As `Router` builds it with `Value::with_connect`
+        let route = Value::new(1);
+        let route_read = route
+            .to_computed()
+            .when_connect(|| crate::DropResource::new(|| {}));
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let page = Rc::new(RefCell::new(None));
+        let _router = route_read.subscribe({
+            let cache = cache.clone();
+            let seen = seen.clone();
+            move |route| {
+                let new_page = (route == 1).then(|| {
+                    let seen = seen.clone();
+                    cache
+                        .to_computed()
+                        .subscribe(move |value| seen.borrow_mut().push(value))
+                });
+                let old = page.replace(new_page);
+                drop(old);
+            }
+        });
+        seen.borrow_mut().clear();
+
+        transaction(|_| {
+            route.set(2);
+            cache.forget();
+        });
+
+        assert!(requests().is_empty(), "fetched for the page left");
+        assert!(seen.borrow().is_empty(), "the page left reacted");
     }
 
     #[test]
