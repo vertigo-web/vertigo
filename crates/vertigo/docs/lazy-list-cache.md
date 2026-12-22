@@ -218,7 +218,9 @@ is confirmed.
 
 ## Refresh semantics
 
-- [`force_update`]`(with_loading)` re-fetches the list now.
+- [`force_update`]`(with_loading)` re-fetches the list now. With `false` the rows stay until the
+  answer comes, f. ex. for a page opened again, and an answer that changes nothing renders
+  nothing anew. With `true` the list is `Loading` until then.
 - [`forget`] resets to `Uninitialized` so the next read refetches.
 - With [`bearer_auth`](crate::RequestBuilder::bearer_auth), a new token does the same: the
   rows it has are for the previous one, and none of them shows from then on, nor their

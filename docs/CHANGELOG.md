@@ -32,6 +32,12 @@
   `Unsubscribe` went before its `Subscribe`.
 * A `WsSocket` subscribes on a new connection in the order the subscriptions were made, not in a
   random one.
+* `LazyListCache::force_update(false)` keeps the rows on the page until the answer comes, as in a
+  `LazyCache`. It took them away for that time and showed the list as loading, whatever it was
+  given.
+* What reads one item with `LazyListCache::get_by_key`, f. ex. the page of that item, hears of the
+  item that `fetch_item`, `update_item` or `optimistically_set_item` adds, or `remove_item`
+  removes. It went on showing the error that there is no such item, or the item that was gone.
 * A `Router` hears of a new address also while nothing reads its route. One set then, f. ex. in a
   menu next to the login form, or by the app itself before its first page is shown, was lost: the
   app went on with the page from before under the new address.
