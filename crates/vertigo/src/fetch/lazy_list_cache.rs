@@ -134,8 +134,9 @@ pub struct LazyListCache<T: CollectionKey + 'static> {
     /// Insertion-ordered list of currently-visible keys: keys from the last server response plus
     /// any keys that were inserted optimistically and have not been rolled back. Reactive, so
     /// consumers (e.g. [`granular`](LazyListCache::granular)) re-evaluate when items are added,
-    /// removed, or re-keyed via mutation methods.
-    keys: Value<Vec<T::Key>>,
+    /// removed, or re-keyed via mutation methods. Shared, as every reader of a single row
+    /// ([`get_by_key`](LazyListCache::get_by_key)) reads it too.
+    keys: Value<Rc<Vec<T::Key>>>,
     /// Per-item reactive data, keyed for O(1) lookup.
     items: Rc<HashMapMut<T::Key, ListItem<T::Value>>>,
 
@@ -234,7 +235,7 @@ impl<T: CollectionKey> LazyListCache<T> {
             }
         };
 
-        let keys = Value::new(keys);
+        let keys = Value::new(Rc::new(keys));
 
         // The rows of another user go with the state, and their optimistic edits with them
         let forget = {
@@ -245,7 +246,7 @@ impl<T: CollectionKey> LazyListCache<T> {
                 // Dropped once the maps are let go
                 let _rows = items.mem_replace(Default::default());
                 let _placeholders = optimistic_placeholders.mem_replace(Default::default());
-                keys.set(Vec::new());
+                keys.set(Rc::default());
             }
         };
 
@@ -317,7 +318,7 @@ impl<T: CollectionKey> LazyListCache<T> {
                         .insert(item_key.clone(), ListItem::new(item));
                     self_clone.keys.change(|current_keys| {
                         if !current_keys.contains(&item_key) {
-                            current_keys.push(item_key);
+                            Rc::make_mut(current_keys).push(item_key);
                         }
                     });
                 }
@@ -392,7 +393,8 @@ impl<T: CollectionKey> LazyListCache<T> {
                 let keys = self.keys.get(ctx);
                 let items = self.items.clone();
                 let list = keys
-                    .into_iter()
+                    .iter()
+                    .cloned()
                     .map(|k| {
                         let items = items.clone();
                         let filter = filter.clone();
@@ -426,6 +428,9 @@ impl<T: CollectionKey> LazyListCache<T> {
         let Some(state) = self.read_state(context) else {
             return Resource::Loading;
         };
+
+        // The row may come or go while the state stays, and only the keys tell of that
+        self.keys.get(context);
 
         // Override wins regardless of fetch state.
         match self
@@ -474,7 +479,11 @@ impl<T: CollectionKey> LazyListCache<T> {
         self.state.set(ListCacheState::Uninitialized);
     }
 
-    /// Force a refetch now.
+    /// Fetch the list again now.
+    ///
+    /// Without `with_loading` what there is, f. ex. the rows on the page, stays until the answer
+    /// comes and replaces it - an error as well. With it the list is [`Resource::Loading`] until
+    /// then.
     pub fn force_update(&self, with_loading: bool) {
         self.update(with_loading, true);
     }
@@ -501,7 +510,7 @@ impl<T: CollectionKey> LazyListCache<T> {
             self.optimistic_placeholders.insert(key.clone(), ());
             self.keys.change(|current_keys| {
                 if !current_keys.contains(&key) {
-                    current_keys.push(key);
+                    Rc::make_mut(current_keys).push(key);
                 }
             });
         }
@@ -540,7 +549,7 @@ impl<T: CollectionKey> LazyListCache<T> {
         self.optimistic_placeholders.remove(&key);
         self.keys.change(|current_keys| {
             if !current_keys.contains(&key) {
-                current_keys.push(key);
+                Rc::make_mut(current_keys).push(key);
             }
         });
     }
@@ -574,6 +583,7 @@ impl<T: CollectionKey> LazyListCache<T> {
         self.optimistic_placeholders.remove(&new_key);
         // Replace old_key with new_key in the ordered keys list, preserving position.
         self.keys.change(|keys| {
+            let keys = Rc::make_mut(keys);
             let old_pos = keys.iter().position(|k| k == old_key);
             let already_has_new = keys.contains(&new_key);
             match (old_pos, already_has_new) {
@@ -594,7 +604,7 @@ impl<T: CollectionKey> LazyListCache<T> {
         self.items.remove(key);
         self.optimistic_placeholders.remove(key);
         self.keys
-            .change(|current_keys| current_keys.retain(|k| k != key));
+            .change(|current_keys| Rc::make_mut(current_keys).retain(|k| k != key));
     }
 
     /// Commit the current override into the original value without contacting the server.
@@ -616,7 +626,8 @@ impl<T: CollectionKey> LazyListCache<T> {
                         list_item.override_val.set(None);
                     } else {
                         self.items.remove(key);
-                        self.keys.change(|keys| keys.retain(|k| k != key));
+                        self.keys
+                            .change(|keys| Rc::make_mut(keys).retain(|k| k != key));
                     }
                 }
             });
@@ -633,7 +644,7 @@ impl<T: CollectionKey> LazyListCache<T> {
         if self.optimistic_placeholders.remove(key).is_some() {
             self.items.remove(key);
             self.keys
-                .change(|current_keys| current_keys.retain(|k| k != key));
+                .change(|current_keys| Rc::make_mut(current_keys).retain(|k| k != key));
         } else {
             self.items
                 .must_change(key, |list_item| list_item.override_val.set(None));
@@ -680,10 +691,13 @@ impl<T: CollectionKey> LazyListCache<T> {
 
         get_driver().spawn(async move {
             let state = transaction(|ctx| self_clone.state.get(ctx));
-            let needs_fetch = force || matches!(state, None | Some(ListCacheState::Uninitialized));
+            let nothing_yet = matches!(state, None | Some(ListCacheState::Uninitialized));
 
-            if needs_fetch {
-                self_clone.state.set(ListCacheState::Loading);
+            if force || nothing_yet {
+                // What there is stays until the answer, unless `with_loading` has taken it away
+                if nothing_yet {
+                    self_clone.state.set(ListCacheState::Loading);
+                }
 
                 let response = fetch_with_current_token(&self_clone.list_request).await;
                 let new_value = response.into(self_clone.list_map_response.as_ref());
@@ -729,7 +743,7 @@ impl<T: CollectionKey> LazyListCache<T> {
         // remains a placeholder after a refresh.
         self.optimistic_placeholders.retain(|_, _| false);
 
-        self.keys.set(new_keys);
+        self.keys.set(Rc::new(new_keys));
     }
 }
 
@@ -1807,6 +1821,160 @@ mod tests {
             item.answer(200, JsJson::String("Bob's item".to_string()));
         }
         assert_eq!(names_in(&cache), ["Bob's", "Bob's item"]);
+    }
+
+    /// The rows stay on the page while they are asked for again, and the answer renders anew only
+    /// what it changes.
+    #[test]
+    fn test_quiet_update_keeps_the_rows_until_the_answer() {
+        let cache = make_parsing_cache();
+        let shown = Rc::new(RefCell::new(Vec::new()));
+        let _page = cache.to_computed().subscribe({
+            let shown = shown.clone();
+            move |list| shown.borrow_mut().push(list)
+        });
+        request().answer(200, names(&["One"]));
+        shown.borrow_mut().clear();
+
+        cache.force_update(false);
+        let nothing_new = request();
+        assert_eq!(names_in(&cache), ["One"]);
+        nothing_new.answer(200, names(&["One"]));
+        assert!(shown.borrow().is_empty(), "rendered anew: {shown:?}");
+
+        cache.force_update(false);
+        request().answer(200, names(&["One", "Two"]));
+        assert_eq!(names_in(&cache), ["One", "Two"]);
+        assert_eq!(shown.borrow().len(), 1, "not at once: {shown:?}");
+    }
+
+    #[test]
+    fn test_update_with_loading_hides_the_rows_until_the_answer() {
+        let cache = make_parsing_cache();
+        let _page = cache.to_computed().subscribe(|_| {});
+        request().answer(200, names(&["One"]));
+
+        cache.force_update(true);
+        let changed = request();
+        transaction(|ctx| assert_eq!(cache.get(ctx), Resource::Loading));
+        changed.answer(200, names(&["Two"]));
+        assert_eq!(names_in(&cache), ["Two"]);
+    }
+
+    /// As with a `LazyCache`: an error replaces the rows, and stays until a better answer.
+    #[test]
+    fn test_quiet_update_gives_an_error_until_the_next_answer() {
+        let cache = make_parsing_cache();
+        let _page = cache.to_computed().subscribe(|_| {});
+        request().answer(200, names(&["One"]));
+
+        cache.force_update(false);
+        request().answer(500, JsJson::Null);
+        transaction(|ctx| assert!(matches!(cache.get(ctx), Resource::Error(_))));
+
+        cache.force_update(false);
+        let better = request();
+        transaction(|ctx| assert!(matches!(cache.get(ctx), Resource::Error(_))));
+        better.answer(200, names(&["One"]));
+        assert_eq!(names_in(&cache), ["One"]);
+    }
+
+    /// A page asking for fresh rows as it opens, before it reads them for the first time.
+    #[test]
+    fn test_quiet_update_before_the_first_read_is_the_only_request() {
+        let cache = make_parsing_cache();
+        cache.force_update(false);
+        let _page = cache.to_computed().subscribe(|_| {});
+
+        let first = request();
+        transaction(|ctx| assert_eq!(cache.get(ctx), Resource::Loading));
+        first.answer(200, names(&["One"]));
+        assert_eq!(names_in(&cache), ["One"]);
+        assert!(requests().is_empty(), "asked again");
+    }
+
+    /// The page of one item: the name it shows, `None` while there is no such item.
+    fn show_item(
+        cache: &LazyListCache<ItemKey>,
+        key: i32,
+    ) -> (Rc<RefCell<Option<String>>>, crate::DropResource) {
+        let shown = Rc::new(RefCell::new(None));
+        let page = Computed::from({
+            let cache = cache.clone();
+            move |ctx| cache.get_by_key(ctx, &key)
+        })
+        .subscribe({
+            let shown = shown.clone();
+            move |item| {
+                *shown.borrow_mut() = match item {
+                    Resource::Ready(item) => Some(item.name.clone()),
+                    _ => None,
+                }
+            }
+        });
+        (shown, page)
+    }
+
+    /// Someone else makes the item the page is of, and then deletes it.
+    #[test]
+    fn test_page_of_an_item_hears_from_quiet_updates_that_it_comes_and_goes() {
+        let cache = make_parsing_cache();
+        let (shown, _page) = show_item(&cache, 2);
+        request().answer(200, names(&["One"]));
+        assert_eq!(*shown.borrow(), None);
+
+        cache.force_update(false);
+        request().answer(200, names(&["One", "Two"]));
+        assert_eq!(shown.borrow().as_deref(), Some("Two"));
+
+        cache.force_update(false);
+        request().answer(200, names(&["One"]));
+        assert_eq!(*shown.borrow(), None, "shows an item deleted since");
+    }
+
+    #[test]
+    fn test_page_of_an_item_hears_of_what_the_app_does_with_it() {
+        let cache = make_cache().with_item_fetch(
+            |key| RequestBuilder::get(format!("{SSR_URL}/{key}")),
+            |status, body| {
+                (status == 200).then(|| body.into::<String>().map(|name| Item { id: 42, name }))
+            },
+        );
+        seed(&cache);
+        let (shown, _page) = show_item(&cache, 42);
+        let item = |name: &str| Item {
+            id: 42,
+            name: name.to_string(),
+        };
+        assert_eq!(*shown.borrow(), None);
+
+        cache.optimistically_set_item(item("a draft"));
+        assert_eq!(shown.borrow().as_deref(), Some("a draft"));
+        cache.rollback(&42);
+        assert_eq!(*shown.borrow(), None, "not saved");
+
+        cache.update_item(item("saved"));
+        assert_eq!(shown.borrow().as_deref(), Some("saved"));
+        cache.remove_item(&42);
+        assert_eq!(*shown.borrow(), None, "deleted");
+
+        cache.fetch_item(42);
+        request().answer(200, JsJson::String("fetched".to_string()));
+        assert_eq!(shown.borrow().as_deref(), Some("fetched"));
+        cache.optimistically_remove_item(&42);
+        cache.commit(&42);
+        assert_eq!(*shown.borrow(), None, "deleted for good");
+
+        cache.update_item_with_old_key(&3, item("saved under another key"));
+        assert_eq!(shown.borrow().as_deref(), Some("saved under another key"));
+        cache.update_item_with_old_key(
+            &42,
+            Item {
+                id: 3,
+                name: "Three".to_string(),
+            },
+        );
+        assert_eq!(*shown.borrow(), None, "under its old key");
     }
 
     /// `vertigo::transaction` docs, the same as for a `LazyCache`: leaving a page and forgetting
