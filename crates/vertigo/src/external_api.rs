@@ -99,7 +99,8 @@ pub mod safe_wrappers {
     }
 
     /// What the app asked of the browser and has no answer to yet - requests, timers, websockets
-    /// and what it sent over them - in order. A test answers it with `tests::browser`.
+    /// and what it sent over them, to hear of a new address - in order. A test answers it with
+    /// `tests::browser`.
     #[cfg(test)]
     #[store]
     pub fn test_asked() -> Rc<VecMut<CommandForBrowser>> {
@@ -255,7 +256,8 @@ pub mod safe_wrappers {
                     command @ (CommandForBrowser::FetchExec { .. }
                     | CommandForBrowser::WebsocketRegister { .. }
                     | CommandForBrowser::WebsocketSendMessage { .. }
-                    | CommandForBrowser::TimerSet { .. }) => {
+                    | CommandForBrowser::TimerSet { .. }
+                    | CommandForBrowser::LocationCallback { .. }) => {
                         asked(command);
                         JsJson::Null
                     }
@@ -264,7 +266,6 @@ pub mod safe_wrappers {
                     | CommandForBrowser::TimerClear { .. }
                     | CommandForBrowser::AnimationFrameStart
                     | CommandForBrowser::AnimationFrameStop
-                    | CommandForBrowser::LocationCallback { .. }
                     | CommandForBrowser::LocationSet { .. }
                     | CommandForBrowser::CookieSet { .. }
                     | CommandForBrowser::CookieJsonSet { .. }

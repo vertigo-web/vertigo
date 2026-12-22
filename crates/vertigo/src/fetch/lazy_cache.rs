@@ -1079,7 +1079,7 @@ mod tests {
         let token = Value::new(Some("ann".to_string()));
         let cache = cache_of(&token);
 
-        // As `Router` builds it with `Value::with_connect`, and an app maps it
+        // As deep as the route of a `Router`: a computed over the one of its value. An app maps it.
         let route = Value::new(1);
         let page_of_route = route
             .to_computed()
@@ -1231,8 +1231,8 @@ mod tests {
                     .lazy_cache(|status, body| (status == 200).then(|| body.into::<String>()));
                 cache.optimistically_set("shown".to_string());
 
-                // As `Router` builds it with `Value::with_connect`: the value, its computed,
-                // and the one with the connect, which the render reads.
+                // As deep as the route of a `Router`: the value, its computed, and one over
+                // that, which the render reads.
                 let route = Value::new(1u32);
                 let route_read = route
                     .to_computed()
