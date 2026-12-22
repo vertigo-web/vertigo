@@ -32,6 +32,9 @@
   `Unsubscribe` went before its `Subscribe`.
 * A `WsSocket` subscribes on a new connection in the order the subscriptions were made, not in a
   random one.
+* A `Router` hears of a new address also while nothing reads its route. One set then, f. ex. in a
+  menu next to the login form, was lost: the app went on with the page from before under the new
+  address.
 
 ## 0.15.2 - 2026-12-10
 

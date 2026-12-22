@@ -1817,7 +1817,7 @@ mod tests {
         let cache = make_cache();
         seed(&cache);
 
-        // As `Router` builds it with `Value::with_connect`
+        // As deep as the route of a `Router`: a computed over the one of its value
         let route = Value::new(1);
         let route_read = route
             .to_computed()

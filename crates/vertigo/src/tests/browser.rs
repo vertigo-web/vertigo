@@ -1,14 +1,16 @@
 //! The browser, for the tests of code that asks it for something and goes on once it answers.
 //!
-//! What the app asks for - a request, a timer, a websocket - is kept (`test_asked`) until the test
-//! answers it, so it's the test that says what comes first. An answer comes as from the browser:
-//! through `command_from_js`, in an event of its own.
+//! What the app asks for - a request, a timer, a websocket, to hear of a new address - is kept
+//! (`test_asked`) until the test answers it, so it's the test that says what comes first. An
+//! answer comes as from the browser: through `command_from_js`, in an event of its own.
 
 use crate::{
     JsJson, JsJsonSerialize,
     dev::{
         CallbackId, SsrFetchRequest, SsrFetchResponse, SsrFetchResponseContent,
-        command::{CommandForBrowser, CommandForWasm, WebsocketMessageFromBrowser},
+        command::{
+            CommandForBrowser, CommandForWasm, LocationCallbackMode, WebsocketMessageFromBrowser,
+        },
     },
     driver_module::api::api_command_wasm,
     external_api::safe_wrappers::test_asked,
@@ -172,4 +174,30 @@ impl Websocket {
             _ => None,
         })
     }
+}
+
+/// The browser goes to another address, f. ex. by a click on a link, and tells whoever listens.
+pub fn go_to(address: &str) {
+    for callback in address_listeners() {
+        event(CommandForWasm::LocationCall {
+            callback,
+            value: address.to_string(),
+        });
+    }
+}
+
+/// Who hears of a new address now.
+pub fn address_listeners() -> Vec<CallbackId> {
+    test_asked().map(|asked| {
+        let mut listeners = Vec::new();
+        for command in asked {
+            if let CommandForBrowser::LocationCallback { mode, callback, .. } = command {
+                match mode {
+                    LocationCallbackMode::Add => listeners.push(*callback),
+                    LocationCallbackMode::Remove => listeners.retain(|id| id != callback),
+                }
+            }
+        }
+        listeners
+    })
 }

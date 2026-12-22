@@ -7,6 +7,9 @@ use crate::{
 
 /// Router based on path or hash part of current location.
 ///
+/// The route follows the address from the moment the router is made, also while nothing reads it,
+/// f. ex. before the login, when the app shows no page yet.
+///
 /// Note: If you want your app to support dynamic mount point,
 /// you should use method [Driver::route_to_public](crate::Driver::route_to_public)
 /// which will always prefix your route with mount point.
@@ -97,15 +100,20 @@ impl<T: Clone + ToString + From<String> + PartialEq + 'static> Router<T> {
             true => LocationTarget::History,
         };
 
-        let init_value = T::from(api_location().get_location(location_target));
+        let value = Value::new(T::from(api_location().get_location(location_target)));
 
-        let route = Value::with_connect(init_value, move |value| {
+        // From the start, not only while something reads the route: an address set before that,
+        // f. ex. in a menu next to the login form, would be lost
+        let listening = api_location().on_change(location_target, {
             let value = value.clone();
-            let callback = move |url: String| {
-                value.set(T::from(url));
-            };
+            move |url: String| value.set(T::from(url))
+        });
 
-            api_location().on_change(location_target, callback)
+        // The route keeps the listener, not the router, as an app may hold `route` alone
+        let value = value.to_computed();
+        let route = Computed::from(move |context| {
+            let _listening = &listening;
+            value.get(context)
         });
 
         Self {
@@ -163,5 +171,74 @@ impl<T: Clone + PartialEq + ToString + From<String>> EmbedDom for Router<T> {
 impl<T: Clone + PartialEq + ToString + From<String>> Default for Router<T> {
     fn default() -> Self {
         Router::new(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use crate::{
+        Computed, DropResource,
+        router::Router,
+        tests::browser::{address_listeners, go_to},
+        transaction,
+    };
+
+    /// The address itself.
+    type Address = String;
+
+    /// Reads the route as a page does, and keeps what it was given.
+    fn show(route: &Computed<Address>) -> (Rc<RefCell<Vec<Address>>>, DropResource) {
+        let shown = Rc::new(RefCell::new(Vec::new()));
+        let page = route.clone().subscribe({
+            let shown = shown.clone();
+            move |route| shown.borrow_mut().push(route)
+        });
+        (shown, page)
+    }
+
+    /// A menu next to the login form: the page it leads to isn't there before the login. It then
+    /// comes at once, and not after the one of the address from before.
+    #[test]
+    fn test_hears_of_an_address_set_before_anything_reads_the_route() {
+        for router in [
+            Router::<Address>::new_history_router(),
+            Router::<Address>::new_hash_router(),
+        ] {
+            go_to("/users");
+            transaction(|context| assert_eq!(router.route.get(context), "/users"));
+
+            let (shown, _page) = show(&router.route);
+            assert_eq!(*shown.borrow(), ["/users"]);
+
+            go_to("/orders");
+            assert_eq!(*shown.borrow(), ["/users", "/orders"]);
+        }
+    }
+
+    /// As after a logout: the page is gone, and the next one is chosen before the login.
+    #[test]
+    fn test_hears_of_an_address_set_after_the_page_is_gone() {
+        let router = Router::<Address>::new_history_router();
+        let (_, page) = show(&router.route);
+        go_to("/users");
+        drop(page);
+
+        go_to("/orders");
+        let (shown, _page) = show(&router.route);
+        assert_eq!(*shown.borrow(), ["/orders"]);
+    }
+
+    /// An app may keep the route alone.
+    #[test]
+    fn test_listens_as_long_as_the_route_is_held() {
+        let route = Router::<Address>::new_history_router().route;
+        go_to("/users");
+        transaction(|context| assert_eq!(route.get(context), "/users"));
+        assert_eq!(address_listeners().len(), 1);
+
+        drop(route);
+        assert!(address_listeners().is_empty(), "still listens");
     }
 }
