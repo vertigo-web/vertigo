@@ -47,6 +47,12 @@
 * `forget` of a `LazyCache` or a `LazyListCache` called while a request is on its way drops the
   answer to it, which may be from before the call, f. ex. still with the row the app has just
   deleted. What shows the cache gets a newer one. The older answer stayed until the next update.
+* What the app changes in a `LazyListCache` after its `bearer_auth` token has changed, f. ex. after
+  a login, is for the new user, also while nothing shows the list. A row saved, deleted or fetched
+  with `fetch_item` then went among those of the user before, f. ex. of a guest, who saw it after
+  the logout, and an answer from before the change could take it back. The same happened to a row
+  changed in the event of the login itself, and to a value changed in it with
+  `LazyCache::optimistically_change`.
 * `LazyListCache::rollback` of an edit keeps the row when `fetch_item` has brought it since the
   edit was shown. The row went from the list together with the edit, though the server has it.
 * A `Router` hears of a new address also while nothing reads its route. One set then, f. ex. in a

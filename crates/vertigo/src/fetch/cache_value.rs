@@ -72,6 +72,8 @@ pub struct CacheValue<T: Clone + PartialEq + 'static> {
     read: Computed<Option<T>>,
     /// When it was forgotten last, by [`get_unique_id`].
     forgotten: Rc<ValueMut<u64>>,
+    /// If it's yet to be renewed after the event, see `renew`.
+    renewing: Rc<ValueMut<bool>>,
 }
 
 fn current(bearer_auth: &Computed<Option<String>>) -> Option<String> {
@@ -161,6 +163,7 @@ impl<T: Clone + PartialEq + 'static> CacheValue<T> {
             kept,
             read,
             forgotten: Rc::new(ValueMut::new(0)),
+            renewing: Rc::new(ValueMut::new(false)),
         }
     }
 
@@ -207,15 +210,31 @@ impl<T: Clone + PartialEq + 'static> CacheValue<T> {
         });
     }
 
-    /// Sets another version of what [`Self::get`] gave, for the same user.
+    /// Sets another version of what [`Self::get`] gave, for the same user. In the event of a login
+    /// that's the one before still, and it goes with what is theirs, see [`Self::renew`].
     pub fn replace(&self, value: T) {
         self.kept.value.change(|kept| kept.1 = value);
+        self.renew();
     }
 
-    /// Lets go of what is for another bearer token than the one there is, f. ex. before something
-    /// for this one is put next to it.
+    /// Lets go of what is for another bearer token than the one there is, before something for
+    /// this one is put next to it. Does so once more after the event: a token set in it, f. ex. on
+    /// login, can't be read until then, and what was put is among what is for the one before.
     pub fn renew(&self) {
         self.kept.renew();
+
+        // Once an event, however many rows the app changes in it
+        if self.renewing.get() {
+            return;
+        }
+        self.renewing.set(true);
+
+        let kept = self.kept.clone();
+        let renewing = self.renewing.clone();
+        api_timers().set_immediate_and_detach(move || {
+            renewing.set(false);
+            kept.renew();
+        });
     }
 
     /// Lets go of the value, and has [`Self::forgotten_since`] tell which answers go with it.
