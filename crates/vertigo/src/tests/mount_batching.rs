@@ -10,16 +10,14 @@
 //! With `init_app` running outside any transaction, the first such binding closed an
 //! *outermost* transaction and fired the hook.
 //! Now `mount` wraps construction in one transaction, which makes those nested.
+//!
+//! An event flushes as it ends too, and one may come while the tree is being built: the browser
+//! tells the routers of an address the app sets before the call setting it returns.
 
-use std::{cell::RefCell, rc::Rc};
-
-use crate::{self as vertigo, dom};
+use crate::{self as vertigo, component, dom};
 use crate::{
-    DomNode, Value,
-    dev::command::DriverDomCommand,
-    driver_module::{driver::get_driver, get_driver_dom},
-    exports::mount,
-    reactive::on_after_transaction,
+    DomNode, Value, dev::command::DriverDomCommand, driver_module::driver::get_driver,
+    exports::mount, router::Router, tests::browser::dom_batches_during,
 };
 
 /// The shape the demo has: a subtree carrying a reactive binding, built as a statement
@@ -43,45 +41,15 @@ fn app_with_a_binding_built_before_the_root() -> DomNode {
     }
 }
 
-/// Mount, and return the commands split the way the browser receives them.
-///
-/// `flush_dom_changes` drains the command buffer, so one batch is "everything emitted since
-/// the last time the post-transaction hooks fired". That is reconstructed here by teeing the
-/// command stream (`inspect_command`) and cutting it at each hook fire - the same signal the
-/// driver's own flush hook runs on, so the cuts land in the same places.
+/// Mount, and return the batches the browser gets.
 fn mount_capturing_batches(init_app: impl FnOnce() -> DomNode) -> Vec<Vec<DriverDomCommand>> {
-    let pending: Rc<RefCell<Vec<DriverDomCommand>>> = Rc::new(RefCell::new(Vec::new()));
-    let batches: Rc<RefCell<Vec<Vec<DriverDomCommand>>>> = Rc::new(RefCell::new(Vec::new()));
-
-    let _tee = get_driver_dom().inspect_command({
-        let pending = pending.clone();
-        move |command| pending.borrow_mut().push(command)
-    });
-
-    let _cut = on_after_transaction({
-        let pending = pending.clone();
-        let batches = batches.clone();
-        move || {
-            let batch = pending.borrow_mut().drain(..).collect::<Vec<_>>();
-            if !batch.is_empty() {
-                batches.borrow_mut().push(batch);
-            }
-        }
-    });
-
-    mount(init_app);
-
-    // Whatever `mount`'s trailing `flush_dom_changes` picked up, for completeness.
-    let tail = pending.borrow_mut().drain(..).collect::<Vec<_>>();
-    if !tail.is_empty() {
-        batches.borrow_mut().push(tail);
-    }
+    let batches = dom_batches_during(|| mount(init_app));
 
     // Release the tree while the stores it drops into are still alive - see
     // `Driver::take_root`. Dropping it at thread teardown aborts the process.
     drop(get_driver().take_root());
 
-    batches.borrow().clone()
+    batches
 }
 
 /// One batch for the whole mount, however the tree was assembled.
@@ -125,4 +93,43 @@ fn first_batch_contains_the_document_roots() {
             "<{name}> (id {id}) should be in the first batch, got {created:?}"
         );
     }
+}
+
+/// A page that leads to another one, f. ex. to the login form.
+#[component]
+fn Redirect(router: Router<String>) {
+    router.set("/login".to_string());
+    dom! { <p>{router.route}</p> }
+}
+
+/// Here a batch cut short does have the roots, so hydration would match them and lose the rest of
+/// the page without a word.
+#[test]
+fn an_address_set_in_the_middle_of_the_mount_does_not_cut_the_batch() {
+    let batches = mount_capturing_batches(|| {
+        let router = Router::new_history_router();
+
+        dom! {
+            <html>
+                <head />
+                <body>
+                    <h1>"A title"</h1>
+                    <Redirect {router} />
+                </body>
+            </html>
+        }
+    });
+
+    let [batch] = batches.as_slice() else {
+        panic!("the mount should reach the browser as one batch: {batches:?}");
+    };
+
+    let texts: Vec<&str> = batch
+        .iter()
+        .filter_map(|command| match command {
+            DriverDomCommand::CreateText { value, .. } => Some(value.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, ["A title", "/login"], "the page of the address set");
 }

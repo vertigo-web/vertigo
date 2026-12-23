@@ -298,6 +298,22 @@ export default [
         ],
     },
     {
+        input: 'crates/vertigo/src/driver_module/src_js/api/location/browserLocation.test.ts',
+        output: [
+            {
+                sourcemap: true,
+                file: 'build/browserLocation.test.js',
+                format: 'cjs',
+            }
+        ],
+        plugins: [
+            typescript({
+                sourceMap: true,
+                inlineSources: true,
+            }),
+        ],
+    },
+    {
         input: 'crates/vertigo/src/driver_module/src_js/api/websocket/connection.test.ts',
         output: [
             {

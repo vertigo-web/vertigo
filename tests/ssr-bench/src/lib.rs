@@ -57,9 +57,10 @@ fn render() -> DomNode {
     get_driver().plains(|url| (url == "/plain.txt").then(|| PLAIN_BODY.to_string()));
 
     // Read inside a transaction rather than through `render_value`, so the route is *read*
-    // and never *subscribed to*. A subscription would run `Value::with_connect`, which
-    // registers a location callback - one more host round trip on every route, measuring
-    // the harness instead of the page.
+    // and never *subscribed to*, and the page alone is in the tree, with no comment marking its
+    // place. The router costs every route the same: its address read, and a location callback
+    // registered when it's made and removed when it's dropped, right here. `t(page) − t(/)`
+    // cancels that too.
     let route = transaction(|context| Router::<Route>::new_history_router().route.get(context));
 
     let body = match route {

@@ -6,6 +6,7 @@ use crate::{
     JsJson,
     dev::command::{CommandForWasm, decode_json},
     driver_module::{driver::get_driver, get_driver_dom},
+    reactive::default_graph,
 };
 
 use super::{api_animation_frame, api_fetch::api_fetch, api_location, api_timers, api_websocket};
@@ -60,7 +61,13 @@ impl CommandWasmApi {
 
         // As after the mount: what `when_connect` queued once the hooks had fired would
         // otherwise wait for the next transaction. A no-op when nothing is queued.
-        get_driver_dom().flush_dom_changes();
+        //
+        // Not when the event came in the middle of another transaction, as the one telling of an
+        // address the app itself sets does. That transaction flushes as it ends, and what it has
+        // done by now is a part only: during the mount, all hydration would get of the page.
+        if default_graph().is_idle() {
+            get_driver_dom().flush_dom_changes();
+        }
 
         response
     }

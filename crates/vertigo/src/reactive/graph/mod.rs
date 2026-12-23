@@ -186,6 +186,11 @@ impl Graph {
         }
     }
 
+    /// No transaction is open and no wave is running.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.inner.tx.can_propagate()
+    }
+
     pub fn on_after_transaction(&self, callback: impl Fn() + 'static) -> DropResource {
         let id = self.inner.hooks.insert(callback);
         let inner = self.inner.clone();

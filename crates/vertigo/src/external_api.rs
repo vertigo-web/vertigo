@@ -41,7 +41,7 @@ pub mod safe_wrappers {
         JsJson, JsJsonSerialize,
         dev::{
             LongPtr,
-            command::{CommandForBrowser, browser_response, decode_json},
+            command::{CommandForBrowser, LocationTarget, browser_response, decode_json},
         },
         driver_module::api::api_arguments,
         struct_mut::HashMapMut,
@@ -52,7 +52,21 @@ pub mod safe_wrappers {
 
     pub fn safe_panic_message(_long_ptr: LongPtr) {}
 
+    #[cfg(test)]
+    pub fn safe_dom_bulk_update(commands: &[u8]) {
+        test_dom_batches().push(commands.to_vec());
+    }
+
+    #[cfg(not(test))]
     pub fn safe_dom_bulk_update(_commands: &[u8]) {}
+
+    /// The DOM batches the browser got, in order. A test reads them with
+    /// `tests::browser::dom_batches_during`.
+    #[cfg(test)]
+    #[store]
+    pub fn test_dom_batches() -> Rc<VecMut<Vec<u8>>> {
+        Rc::default()
+    }
 
     /// Env the tests pretend the server passed to the app (`Driver::env`).
     #[cfg(test)]
@@ -159,6 +173,16 @@ pub mod safe_wrappers {
     #[cfg(not(test))]
     fn asked(_command: CommandForBrowser) {}
 
+    /// As the browser does: whoever listens hears of the address before the call setting it
+    /// returns.
+    #[cfg(test)]
+    fn location_set(target: LocationTarget, address: &str) {
+        crate::tests::browser::go_to(target, address);
+    }
+
+    #[cfg(not(test))]
+    fn location_set(_target: LocationTarget, _address: &str) {}
+
     #[cfg(test)]
     fn env(name: &str) -> Option<String> {
         test_env().get(&name.to_string())
@@ -253,6 +277,10 @@ pub mod safe_wrappers {
                         file_released(id);
                         JsJson::Null
                     }
+                    CommandForBrowser::LocationSet { target, value, .. } => {
+                        location_set(target, &value);
+                        JsJson::Null
+                    }
                     command @ (CommandForBrowser::FetchExec { .. }
                     | CommandForBrowser::WebsocketRegister { .. }
                     | CommandForBrowser::WebsocketSendMessage { .. }
@@ -266,7 +294,6 @@ pub mod safe_wrappers {
                     | CommandForBrowser::TimerClear { .. }
                     | CommandForBrowser::AnimationFrameStart
                     | CommandForBrowser::AnimationFrameStop
-                    | CommandForBrowser::LocationSet { .. }
                     | CommandForBrowser::CookieSet { .. }
                     | CommandForBrowser::CookieJsonSet { .. }
                     | CommandForBrowser::Log { .. }

@@ -24,8 +24,9 @@ export class BrowserLocation implements LocationCommonType {
     }
 
     private trigger = () => {
-        for (const callback of Array.from(this.callback.values())) {
-            callback();
+        for (const id of [...this.callback.keys()]) {
+            // Not one that an earlier one has taken off, f. ex. of the page the address has replaced
+            this.callback.get(id)?.();
         }
     }
 
