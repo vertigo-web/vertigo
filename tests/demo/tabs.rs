@@ -1781,10 +1781,13 @@ pub async fn js_api_access(ctx: &Ctx) -> Result<()> {
 /// The two panels are built by different machinery (a hand-built `dom_element!` loop and
 /// `render_list`), so they diverging is exactly the kind of reconciler bug worth catching.
 pub async fn list(ctx: &Ctx) -> Result<()> {
+    // The fields of the left panel. Those of the sorted list below take numbers.
+    const FIELDS: &str = "input:not([inputmode])";
+
     open(ctx, "List", "Left Panel").await?;
 
     ctx.wait_for_text("Right Panel").await?;
-    wait_for_count(ctx, "input", 3).await?;
+    wait_for_count(ctx, FIELDS, 3).await?;
     check_eq(
         count_computed(ctx).await,
         3,
@@ -1792,21 +1795,122 @@ pub async fn list(ctx: &Ctx) -> Result<()> {
     )?;
 
     click_by_text(ctx, "button", "Add Item").await?;
-    wait_for_count(ctx, "input", 4).await?;
+    wait_for_count(ctx, FIELDS, 4).await?;
     ctx.wait_for("the right panel to follow the left", async || {
         Ok((count_computed(ctx).await == 4).then_some(()))
     })
     .await?;
 
     // A write on the left has to reach the derived text on the right.
-    let inputs = find_all(ctx, "input").await?;
+    let inputs = find_all(ctx, FIELDS).await?;
     let first = inputs.first().context("no input on the left")?;
     ctx.retype(first, "renamed").await?;
     ctx.wait_for_text("Computed: renamed").await?;
 
     click_by_text(ctx, "button", "Remove").await?;
-    wait_for_count(ctx, "input", 3).await?;
-    ctx.wait_for_no_text("Computed: renamed").await
+    wait_for_count(ctx, FIELDS, 3).await?;
+    ctx.wait_for_no_text("Computed: renamed").await?;
+
+    list_sorted_as_typed(ctx).await
+}
+
+/// A row that moves while it is being typed into keeps what the browser knows of it: the focus and
+/// the caret, how far its box is scrolled, and its running animation. The rows it has passed get
+/// the numbers of their new places.
+async fn list_sorted_as_typed(ctx: &Ctx) -> Result<()> {
+    // `row` is the one with Eve in it, wherever the list has it now
+    const ROW: &str = "const row = [...document.querySelectorAll('ol > li > div')]
+        .find((row) => row.querySelector('label').textContent.includes('Eve'));";
+    let names = async || -> Result<Vec<String>> { ctx.texts(By::Css("ol > li label")).await };
+
+    check_eq(names().await?, ["Ann", "Bob", "Eve"], "the list by score")?;
+    ctx.js(&format!(
+        "{ROW}
+         row.lastElementChild.scrollTop = 30;
+         window.eveBlinks = row.firstElementChild.getAnimations()[0];"
+    ))
+    .await?;
+
+    let eve = find_all(ctx, "ol > li input").await?.remove(2);
+    ctx.retype(&eve, "99").await?;
+    ctx.wait_for("Eve to come first", async || {
+        Ok((names().await? == ["Eve", "Ann", "Bob"]).then_some(()))
+    })
+    .await?;
+
+    let focused = ctx
+        .js(&format!(
+            "{ROW} return row.contains(document.activeElement);"
+        ))
+        .await?;
+    check_eq(
+        focused,
+        json!(true),
+        "the row that has moved should keep the focus",
+    )?;
+
+    // To whatever has the focus, as a key pressed by the visitor. The arrow on no field would
+    // go to another tab.
+    ctx.driver
+        .action_chain()
+        .key_down(Key::Left)
+        .key_up(Key::Left)
+        .send_keys("5")
+        .perform()
+        .await?;
+    ctx.wait_for_value(By::Css("ol > li:first-child input"), "959")
+        .await
+        .context("the typing should go on in the row that has moved")?;
+
+    let state = ctx
+        .js(&format!(
+            "{ROW}
+             return [
+                 row.lastElementChild.scrollTop,
+                 row.firstElementChild.getAnimations()[0] === window.eveBlinks,
+             ];"
+        ))
+        .await?;
+    check_eq(
+        state,
+        json!([30, true]),
+        "the row that has moved should stay scrolled, and its animation run on",
+    )?;
+
+    // Down past both of the others. Chrome before 161 leaves them the numbers they had, unless the
+    // driver has it number the whole list.
+    let eve = find_all(ctx, "ol > li input").await?.remove(0);
+    ctx.retype(&eve, "1").await?;
+    ctx.wait_for("Eve to come last", async || {
+        Ok((names().await? == ["Ann", "Bob", "Eve"]).then_some(()))
+    })
+    .await?;
+    check_eq(
+        list_numbers(ctx).await?,
+        ["1.", "2.", "3."],
+        "the rows should have the numbers of their new places",
+    )
+}
+
+/// The numbers the browser shows before the rows of an `<ol>`. Nothing on the elements tells them,
+/// but a screen reader gets them.
+async fn list_numbers(ctx: &Ctx) -> Result<Vec<String>> {
+    let tree = ctx
+        .driver
+        .cdp()
+        .send_raw("Accessibility.getFullAXTree", json!({}))
+        .await
+        .context("reading the accessibility tree failed")?;
+    let nodes = tree["nodes"]
+        .as_array()
+        .context("the accessibility tree has no nodes")?;
+
+    Ok(nodes
+        .iter()
+        .filter(|node| node["role"]["value"] == "ListMarker")
+        .filter_map(|node| node["name"]["value"].as_str())
+        .map(|number| number.trim().to_string())
+        .collect())
 }
 
 /// How many rows the right-hand panel is showing.

@@ -3,6 +3,8 @@ export class MapNodes {
     private data: Map<number, NodeType>;
     private initNodes: Array<ChildNode> | null;
     private style: HTMLStyleElement;
+    /// The `<ol>`s with a row moved by `moveBefore` in this batch, see `renumber`
+    private readonly moved: Set<Element> = new Set();
 
     constructor() {
         this.data = new Map();
@@ -133,13 +135,37 @@ export class MapNodes {
     public insertBefore(parent: number, child: number, ref_id: number | null | undefined) {
         const parentNode = this.get("insert_before", parent);
         const childNode = this.getAny("insert_before child", child);
+        const refNode = ref_id === null || ref_id === undefined
+            ? null
+            : this.getAny('insert_before ref', ref_id);
 
-        if (ref_id === null || ref_id === undefined) {
-            parentNode.insertBefore(childNode, null);
+        // A node on the page already is moved, f. ex. with its row of a sorted list. `insertBefore`
+        // takes it off the page and puts it back, so it loses the focus, its scroll position and
+        // its running animations, and an iframe loads again. `moveBefore` keeps them, but for the
+        // caret in Chrome before 147 and the scroll position in Firefox before 158. It's not in
+        // every browser, and it refuses a node that enters the page or leaves it.
+        if (childNode.isConnected && parentNode.isConnected && 'moveBefore' in parentNode) {
+            parentNode.moveBefore(childNode, refNode);
+            if (parentNode.nodeName === 'OL') {
+                this.moved.add(parentNode);
+            }
         } else {
-            const ref_node = this.getAny('insert_before ref', ref_id);
-            parentNode.insertBefore(childNode, ref_node);
+            parentNode.insertBefore(childNode, refNode);
         }
+    }
+
+    /// Has the browser number the rows of the lists in `moved` anew, once for all the moves of a
+    /// batch.
+    ///
+    /// After `moveBefore`, Chrome before 161 does so only from the new place of the row on, and the
+    /// rows it has passed on its way down keep the numbers they had. A change of `reversed` makes
+    /// it number the whole list.
+    public renumber() {
+        for (const list of this.moved) {
+            list.toggleAttribute('reversed');
+            list.toggleAttribute('reversed');
+        }
+        this.moved.clear();
     }
 
     public addStyles() {

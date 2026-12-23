@@ -362,6 +362,7 @@ export class DriverDom {
         }
 
         placing?.place();
+        this.nodes.renumber();
 
         if (setFocus.size > 0) {
             setTimeout(() => {

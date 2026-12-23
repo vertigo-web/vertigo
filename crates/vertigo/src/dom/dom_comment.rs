@@ -17,7 +17,8 @@ type MarkerMount = Box<dyn Fn(DomId, DomId, &MarkerContent) -> Option<DropResour
 /// placed just before the marker comment. Reporting those ids here lets the marker
 /// carry them along when it is moved inside its parent, instead of tearing the
 /// content down and building it again — so DOM state (focus, selection, scroll
-/// position, running animations) survives a move.
+/// position, running animations) survives a move, as far as the browser keeps it, see
+/// `insertBefore` in `map_nodes.ts`.
 ///
 /// Whoever creates the content is responsible for keeping this up to date; a marker
 /// that reports nothing is rebuilt on every move.
