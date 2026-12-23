@@ -1815,10 +1815,11 @@ pub async fn list(ctx: &Ctx) -> Result<()> {
 }
 
 /// A row that moves while it is being typed into keeps what the browser knows of it: the focus and
-/// the caret, how far its box is scrolled, and its running animation.
+/// the caret, how far its box is scrolled, and its running animation. The rows it has passed get
+/// the numbers of their new places.
 async fn list_sorted_as_typed(ctx: &Ctx) -> Result<()> {
     // `row` is the one with Eve in it, wherever the list has it now
-    const ROW: &str = "const row = [...document.querySelectorAll('ol > li')]
+    const ROW: &str = "const row = [...document.querySelectorAll('ol > li > div')]
         .find((row) => row.querySelector('label').textContent.includes('Eve'));";
     let names = async || -> Result<Vec<String>> { ctx.texts(By::Css("ol > li label")).await };
 
@@ -1874,7 +1875,42 @@ async fn list_sorted_as_typed(ctx: &Ctx) -> Result<()> {
         state,
         json!([30, true]),
         "the row that has moved should stay scrolled, and its animation run on",
+    )?;
+
+    // Down past both of the others. Chrome before 161 leaves them the numbers they had, unless the
+    // driver has it number the whole list.
+    let eve = find_all(ctx, "ol > li input").await?.remove(0);
+    ctx.retype(&eve, "1").await?;
+    ctx.wait_for("Eve to come last", async || {
+        Ok((names().await? == ["Ann", "Bob", "Eve"]).then_some(()))
+    })
+    .await?;
+    check_eq(
+        list_numbers(ctx).await?,
+        ["1.", "2.", "3."],
+        "the rows should have the numbers of their new places",
     )
+}
+
+/// The numbers the browser shows before the rows of an `<ol>`. Nothing on the elements tells them,
+/// but a screen reader gets them.
+async fn list_numbers(ctx: &Ctx) -> Result<Vec<String>> {
+    let tree = ctx
+        .driver
+        .cdp()
+        .send_raw("Accessibility.getFullAXTree", json!({}))
+        .await
+        .context("reading the accessibility tree failed")?;
+    let nodes = tree["nodes"]
+        .as_array()
+        .context("the accessibility tree has no nodes")?;
+
+    Ok(nodes
+        .iter()
+        .filter(|node| node["role"]["value"] == "ListMarker")
+        .filter_map(|node| node["name"]["value"].as_str())
+        .map(|number| number.trim().to_string())
+        .collect())
 }
 
 /// How many rows the right-hand panel is showing.

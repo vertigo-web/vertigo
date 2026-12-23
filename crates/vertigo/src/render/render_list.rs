@@ -13,9 +13,15 @@ use crate::{
 /// `dom!`, or wrap with [`Computed::render_value`](crate::Computed::render_value).
 ///
 /// A row whose place in the list changes is moved, not rendered again, f. ex. in a list
-/// sorted by the field the user is typing into. In a browser with `moveBefore` (Chrome 133,
-/// Firefox 144) it keeps the focus and its running animations, and in Chrome its scroll
-/// position too. The others take it off the page and put it back, which loses them.
+/// sorted by the field the user is typing into. A browser with `moveBefore` keeps the focus
+/// and the caret in it (since Chrome 147 and Firefox 144), its running animations (Chrome
+/// 133, Firefox 144) and its scroll position (Chrome 133, Firefox 158). The others, f. ex.
+/// Safari, take the row off the page and put it back, which loses them.
+///
+/// A row in `render_value`, as in the example below, is still rendered again whenever its
+/// item changes, so a field in it loses the focus with the first key. Keep what is typed in
+/// a [`Value`](crate::Value) of its own inside the item, or pass it to the field with
+/// `item.map(..)`.
 ///
 /// Duplicate keys are skipped (first occurrence is kept).
 ///

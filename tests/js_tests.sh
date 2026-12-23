@@ -68,9 +68,9 @@ echo "OK: wasm_run.js is ${SIZE} B, within the ${BUDGET} B budget"
 # upload has gone (`upload.ts`), to 47.2 KB. Giving up a request nothing moves in
 # (`RequestBuilder::idle_timeout`), to 47.5 KB. Passing on the messages of the page holding the
 # app in a frame (`hook_parent_message`), and the ones that came before the app started in the
-# order they came, to 47.9 KB. Moving a node without taking it off the page (`moveBefore`) took
-# it 32 B over that.
-RUNTIME_BUDGET=47950
+# order they came, to 47.9 KB. Moving a node without taking it off the page (`moveBefore`), and
+# having Chrome number the rows of an `<ol>` anew after that, to 48.1 KB.
+RUNTIME_BUDGET=48150
 
 # Each other chunk, which an app downloads once it needs what the chunk does. The biggest is the
 # one of WebGL and WebGPU together (`gpu.ts`), which share the code sizing canvases. WebGPU's
