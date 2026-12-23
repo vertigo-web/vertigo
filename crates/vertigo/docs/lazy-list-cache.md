@@ -228,7 +228,9 @@ placeholder marker once a row is confirmed.
 - With [`bearer_auth`](crate::RequestBuilder::bearer_auth), a new token does the same: the
   rows it has are for the previous one, and none of them shows from then on, nor their
   optimistic edits. An answer on its way then is dropped, and the request goes again with the
-  new token. An item set with [`optimistically_set_item`] after the change is for the new one.
+  new token. What the app changes in the list after that is for the new one. A row changed in the
+  event of the login itself, when the new token can't be read yet, goes with the previous ones:
+  one that was saved comes back with the next answer.
 - On a successful response, `apply_response` (internal) updates `original`s,
   inserts new keys, drops keys no longer returned, and **clears all placeholder
   markers** — the server response is treated as the source of truth. Active

@@ -318,6 +318,8 @@ impl<T: CollectionKey> LazyListCache<T> {
             };
             let new_value = response.into(resp_fn.as_ref());
 
+            // The rows of the user before go first, as in each change the app makes itself
+            self_clone.state.renew();
             if let Ok(item) = new_value
                 && !self_clone.changed_since(&T::get_key(&item), sent)
             {
@@ -520,7 +522,6 @@ impl<T: CollectionKey> LazyListCache<T> {
     /// a placeholder entry is created and the key is appended to the ordered key list so the item
     /// becomes immediately visible to consumers iterating the list.
     pub fn optimistically_set_item(&self, item: T::Value) {
-        // An edit of the user there is doesn't go among the rows of the one before
         self.state.renew();
 
         let key = T::get_key(&item);
@@ -548,6 +549,8 @@ impl<T: CollectionKey> LazyListCache<T> {
     /// [`remove_item`](Self::remove_item) confirms the deletion or [`rollback`](Self::rollback)
     /// reverts the override. No-op if the key is not in the cache.
     pub fn optimistically_remove_item(&self, key: &T::Key) {
+        self.state.renew();
+
         self.items
             .must_change(key, |list_item| list_item.override_val.set(Some(None)));
     }
@@ -561,6 +564,8 @@ impl<T: CollectionKey> LazyListCache<T> {
     /// [`update_item_with_old_key`](Self::update_item_with_old_key) instead so the placeholder
     /// gets re-keyed in place rather than leaving an orphan under the old key.
     pub fn update_item(&self, item: T::Value) {
+        self.state.renew();
+
         let key = T::get_key(&item);
         if self
             .items
@@ -594,6 +599,8 @@ impl<T: CollectionKey> LazyListCache<T> {
             self.update_item(item);
             return;
         }
+        self.state.renew();
+
         // Drop the placeholder under old_key.
         self.items.remove(old_key);
         self.optimistic_placeholders.remove(old_key);
@@ -631,6 +638,8 @@ impl<T: CollectionKey> LazyListCache<T> {
     /// and clears any placeholder marker. Typically called after a successful `DELETE` to confirm
     /// a prior [`optimistically_remove_item`](Self::optimistically_remove_item).
     pub fn remove_item(&self, key: &T::Key) {
+        self.state.renew();
+
         self.items.remove(key);
         self.optimistic_placeholders.remove(key);
         self.mark_changed(key);
@@ -2270,6 +2279,90 @@ mod tests {
         for_ann.answer(200, names(&["Ann's"]));
         request().answer(200, names(&["Bob's"]));
         assert_eq!(names_in(&cache), ["Bob's"]);
+    }
+
+    /// Ann logs in, does something with a row on a page that doesn't show the list, and logs out.
+    /// The guest there is then has no token, as the one before her.
+    #[test]
+    fn test_changes_no_rows_of_the_user_before() {
+        fn item(id: i32) -> Item {
+            Item {
+                id,
+                name: "Ann's".to_string(),
+            }
+        }
+        type Change = fn(&LazyListCache<ItemKey>);
+        let what_ann_does: [(&str, Change); 6] = [
+            ("sets", |cache| cache.optimistically_set_item(item(1))),
+            ("hides", |cache| cache.optimistically_remove_item(&1)),
+            ("saves", |cache| cache.update_item(item(7))),
+            ("saves under another key", |cache| {
+                cache.update_item_with_old_key(&1, item(7))
+            }),
+            ("deletes", |cache| cache.remove_item(&1)),
+            ("fetches", |cache| cache.fetch_item(7)),
+        ];
+
+        let in_the_event_of_the_login = [false, true];
+        for ((what, does), at_once) in what_ann_does
+            .into_iter()
+            .flat_map(|what| in_the_event_of_the_login.map(|at_once| (what, at_once)))
+        {
+            let token = Value::new(None);
+            let cache = cache_of(&token).with_item_fetch(
+                |key| RequestBuilder::get(format!("{SSR_URL}/{key}")),
+                |status, body| {
+                    (status == 200).then(|| body.into::<String>().map(|name| Item { id: 7, name }))
+                },
+            );
+            cache.force_update(false);
+            request().answer(200, names(&["One", "Two"]));
+
+            if at_once {
+                transaction(|_| {
+                    token.set(Some("ann".to_string()));
+                    does(&cache);
+                });
+            } else {
+                token.set(Some("ann".to_string()));
+                does(&cache);
+            }
+            for item in requests() {
+                item.answer(200, JsJson::String("Ann's".to_string()));
+            }
+            token.set(None);
+
+            let (_page, seen) = show(&cache);
+            for list in requests() {
+                list.answer(200, names(&["One", "Two"]));
+            }
+            let shown: Vec<_> = seen.borrow().iter().flatten().cloned().collect();
+            assert_eq!(
+                shown,
+                ["One, Two"],
+                "after Ann {what} a row, as she logs in: {at_once}"
+            );
+        }
+    }
+
+    /// Bob logs in while the list is on its way, and nothing shows it.
+    #[test]
+    fn test_answer_does_not_take_back_a_change_of_the_user_there_is() {
+        let token = Value::new(Some("ann".to_string()));
+        let cache = cache_of(&token);
+        cache.force_update(false);
+        let for_ann = request();
+        token.set(Some("bob".to_string()));
+        for_ann.answer(200, names(&["Ann's"]));
+
+        let from_before = request();
+        cache.remove_item(&1);
+        cache.update_item(Item {
+            id: 2,
+            name: "Two, saved".to_string(),
+        });
+        from_before.answer(200, names(&["One", "Two"]));
+        assert_eq!(names_in(&cache), ["Two, saved"]);
     }
 
     /// The page of one item: the name it shows, `None` while there is no such item.

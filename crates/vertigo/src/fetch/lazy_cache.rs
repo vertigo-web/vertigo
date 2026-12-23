@@ -1344,6 +1344,26 @@ mod tests {
         transaction(|context| assert!(matches!(cache.get(context), Resource::Error(_))));
     }
 
+    /// The value there is in the event of the login is the one for a guest still.
+    #[test]
+    fn test_lazy_cache_changed_on_login_is_not_for_the_user_before() {
+        let token = Value::new(None);
+        let cache = cache_of(&token);
+        refresh(&cache);
+        request().answer(200, "for a guest".to_string().to_json());
+
+        transaction(|_| {
+            token.set(Some("ann".to_string()));
+            cache.optimistically_change(|text| text.push_str(", changed by Ann"));
+        });
+        settle();
+        token.set(None);
+
+        let (_shown, seen) = show(&cache);
+        request().answer(200, "for a guest".to_string().to_json());
+        assert_eq!(*seen.borrow(), [Resource::Loading, text("for a guest")]);
+    }
+
     /// Logging out leaves the page, and the app sets the token first, so that the page reacts
     /// before the router's render takes it away. It doesn't ask the server as a guest on its way
     /// out.
