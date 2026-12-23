@@ -349,7 +349,9 @@ read in its log.
 [`Router`](crate::router::Router) keeps the address in a value of your route enum, which needs
 `Clone + PartialEq + Display + From<String>`. Render with `router.route.render_value(...)`.
 Navigate with a plain `<a href=...>` (a history router handles it without a page load) or with
-`router.set(route)`. See `examples/router` in the vertigo repository.
+`router.set(route)`, called where you may write a `Value`. In a render closure it changes the
+address, but not the route: a page that leads to another one, f. ex. to the login form, calls it
+in a spawned task. See `examples/router` in the vertigo repository.
 
 ## The browser, through vertigo
 

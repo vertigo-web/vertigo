@@ -5,11 +5,11 @@
 //! `Value::set` in a handler closed an outermost transaction of its own, so every one of them
 //! fired the flush hook and went to the browser as a batch of its own.
 
-use std::{cell::RefCell, rc::Rc};
+use std::rc::Rc;
 
 use crate::{self as vertigo, dom};
 use crate::{
-    JsJson, JsJsonSerialize, Value,
+    DropResource, JsJson, JsJsonSerialize, Value,
     dev::command::{CommandForWasm, DriverDomCommand},
     driver_module::{
         api::{api_callbacks, api_command_wasm},
@@ -17,7 +17,9 @@ use crate::{
         get_driver_dom,
     },
     exports::mount,
-    reactive::on_after_transaction,
+    router::Router,
+    struct_mut::ValueMut,
+    tests::browser::dom_batches_during,
     transaction,
 };
 
@@ -40,38 +42,6 @@ fn mounted_labels() -> [Value<String>; 3] {
     labels
 }
 
-/// The DOM batches the browser gets while `run` goes - the command stream cut where the flush
-/// hook fires, as in `mount_batching`.
-fn batches_during(run: impl FnOnce()) -> Vec<Vec<DriverDomCommand>> {
-    let pending: Rc<RefCell<Vec<DriverDomCommand>>> = Rc::new(RefCell::new(Vec::new()));
-    let batches: Rc<RefCell<Vec<Vec<DriverDomCommand>>>> = Rc::new(RefCell::new(Vec::new()));
-
-    let _tee = get_driver_dom().inspect_command({
-        let pending = pending.clone();
-        move |command| pending.borrow_mut().push(command)
-    });
-
-    let _cut = on_after_transaction({
-        let pending = pending.clone();
-        let batches = batches.clone();
-        move || {
-            let batch = pending.borrow_mut().drain(..).collect::<Vec<_>>();
-            if !batch.is_empty() {
-                batches.borrow_mut().push(batch);
-            }
-        }
-    });
-
-    run();
-
-    let tail = pending.borrow_mut().drain(..).collect::<Vec<_>>();
-    if !tail.is_empty() {
-        batches.borrow_mut().push(tail);
-    }
-
-    batches.borrow().clone()
-}
-
 /// A DOM event, as the browser delivers it.
 fn dispatch_event(handler: impl Fn(JsJson) -> JsJson + 'static) {
     let (callback_id, _registration) = api_callbacks().register(handler);
@@ -89,7 +59,7 @@ fn batches_for_event(
 ) -> Vec<Vec<DriverDomCommand>> {
     let labels = mounted_labels();
 
-    let batches = batches_during(|| {
+    let batches = dom_batches_during(|| {
         dispatch_event(move |_| {
             handler(&labels);
             JsJson::Null
@@ -142,6 +112,28 @@ fn an_event_that_changes_nothing_sends_nothing() {
     assert!(batches.is_empty(), "{batches:?}");
 }
 
+/// `when_connect` runs once the changes of the event have gone to the browser. What it changes on
+/// the page goes too, and doesn't wait for the next event.
+#[test]
+fn what_when_connect_changes_after_an_event_reaches_the_dom() {
+    let connected = Value::new(()).to_computed().when_connect(|| {
+        get_driver_dom().insert_css(None, "a { color: red }".to_string());
+        DropResource::new(|| {})
+    });
+
+    let page = Rc::new(ValueMut::new(None));
+
+    let batches = dom_batches_during(|| {
+        let page = page.clone();
+        dispatch_event(move |_| {
+            page.set(Some(connected.clone().subscribe(|_| {})));
+            JsJson::Null
+        })
+    });
+
+    assert_eq!(batches.len(), 1, "{batches:?}");
+}
+
 /// The callbacks of a frame run in one transaction too, however many there are: each draws its
 /// own part of the page, and the browser gets the frame as one batch.
 #[test]
@@ -152,10 +144,47 @@ fn the_callbacks_of_an_animation_frame_reach_the_dom_as_one_batch() {
         .clone()
         .map(|label| get_driver().on_animation_frame(move |time| label.set(format!("{time}"))));
 
-    let batches = batches_during(|| api_command_wasm().animation_frame(16.0));
+    let batches = dom_batches_during(|| api_command_wasm().animation_frame(16.0));
 
     drop(get_driver().take_root());
 
     assert_eq!(batches.len(), 1, "one frame, one batch: {batches:?}");
     assert_eq!(text_updates(&batches[0]), 3);
+}
+
+/// A page drawn after an event sets the address as it's drawn. The browser tells the routers of it
+/// at once, in an event inside the first one, which has drawn a part of the page by then.
+#[test]
+fn an_address_set_by_the_page_an_event_draws_does_not_cut_the_batch() {
+    let label = Value::new("a".to_string());
+
+    mount({
+        let label = label.clone();
+        move || {
+            let router = Router::<String>::new_history_router();
+            let page = label.render_value(move |label| {
+                let page = dom! { <p>{&label}</p> };
+                router.set(format!("/{label}"));
+                page
+            });
+
+            dom! {
+                <html>
+                    <head />
+                    <body>{page}</body>
+                </html>
+            }
+        }
+    });
+
+    let batches = dom_batches_during(|| {
+        dispatch_event(move |_| {
+            label.set("b".to_string());
+            JsJson::Null
+        })
+    });
+
+    drop(get_driver().take_root());
+
+    assert_eq!(batches.len(), 1, "one event, one batch: {batches:?}");
 }

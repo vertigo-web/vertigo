@@ -33,8 +33,12 @@
 * A `WsSocket` subscribes on a new connection in the order the subscriptions were made, not in a
   random one.
 * A `Router` hears of a new address also while nothing reads its route. One set then, f. ex. in a
-  menu next to the login form, was lost: the app went on with the page from before under the new
-  address.
+  menu next to the login form, or by the app itself before its first page is shown, was lost: the
+  app went on with the page from before under the new address.
+* Leaving a page with a `Router` of its own, by a link or Back, logged the error
+  `callback id not found`.
+* A test on the host with a `Router` in a `#[store]` and something subscribed to its route aborted
+  all the tests as it ended.
 
 ## 0.15.2 - 2026-12-10
 

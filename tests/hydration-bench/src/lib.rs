@@ -58,8 +58,9 @@ pub const SENTINEL_ID: &str = "hb-done";
 fn render() -> DomNode {
     let started = now_ms();
 
-    // Read, never subscribed to: a subscription would run `Value::with_connect` and register
-    // a location callback, adding a boundary round trip to every page for nothing.
+    // Read, never subscribed to, so the page alone is in the tree, with no comment marking its
+    // place. The router costs every page the same, within `render_ms`: its address read, and a
+    // location callback registered when it's made and removed when it's dropped, right here.
     let route = transaction(|context| Router::<Route>::new_history_router().route.get(context));
 
     let body = match route {

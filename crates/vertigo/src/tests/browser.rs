@@ -9,11 +9,13 @@ use crate::{
     dev::{
         CallbackId, SsrFetchRequest, SsrFetchResponse, SsrFetchResponseContent,
         command::{
-            CommandForBrowser, CommandForWasm, LocationCallbackMode, WebsocketMessageFromBrowser,
+            CommandForBrowser, CommandForWasm, DriverDomCommand, LocationCallbackMode,
+            LocationTarget, WebsocketMessageFromBrowser,
         },
+        command_wire::decode_dom_commands,
     },
     driver_module::api::api_command_wasm,
-    external_api::safe_wrappers::test_asked,
+    external_api::safe_wrappers::{test_asked, test_dom_batches},
 };
 
 fn event(command: CommandForWasm) {
@@ -176,9 +178,10 @@ impl Websocket {
     }
 }
 
-/// The browser goes to another address, f. ex. by a click on a link, and tells whoever listens.
-pub fn go_to(address: &str) {
-    for callback in address_listeners() {
+/// The browser goes to another address, f. ex. by a click on a link, and tells whoever listens
+/// for `target`.
+pub fn go_to(target: LocationTarget, address: &str) {
+    for callback in address_listeners(target) {
         event(CommandForWasm::LocationCall {
             callback,
             value: address.to_string(),
@@ -187,11 +190,17 @@ pub fn go_to(address: &str) {
 }
 
 /// Who hears of a new address now.
-pub fn address_listeners() -> Vec<CallbackId> {
+pub fn address_listeners(target: LocationTarget) -> Vec<CallbackId> {
     test_asked().map(|asked| {
         let mut listeners = Vec::new();
         for command in asked {
-            if let CommandForBrowser::LocationCallback { mode, callback, .. } = command {
+            if let CommandForBrowser::LocationCallback {
+                target: of,
+                mode,
+                callback,
+            } = command
+                && *of == target
+            {
                 match mode {
                     LocationCallbackMode::Add => listeners.push(*callback),
                     LocationCallbackMode::Remove => listeners.retain(|id| id != callback),
@@ -200,4 +209,19 @@ pub fn address_listeners() -> Vec<CallbackId> {
         }
         listeners
     })
+}
+
+/// The DOM batches the browser gets while `run` goes.
+pub fn dom_batches_during(run: impl FnOnce()) -> Vec<Vec<DriverDomCommand>> {
+    test_dom_batches().take();
+    run();
+
+    let batches = test_dom_batches().take();
+    batches
+        .iter()
+        .map(|batch| match decode_dom_commands(batch) {
+            Ok(commands) => commands,
+            Err(err) => panic!("the browser can't read a batch: {err}"),
+        })
+        .collect()
 }
