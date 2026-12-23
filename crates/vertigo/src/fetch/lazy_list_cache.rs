@@ -4,7 +4,7 @@ use crate::{
     Computed, Context, DomNode, JsJsonDeserialize, RequestResponse, Resource, Value,
     driver_module::api::api_fetch_cache,
     fetch::{
-        cache_value::{CacheValue, fetch_with_current_token},
+        cache_value::{CacheValue, fetch_with_current_token, get_unique_id},
         request_builder::{RequestBuilder, ResponseBody},
     },
     get_driver,
@@ -26,12 +26,6 @@ pub type GranularItem<T> = Computed<Option<T>>;
 /// The result of [`LazyListCache::granular`]: a [`Resource`] wrapping the list of
 /// per-item reactive [`GranularItem`]s.
 pub type GranularList<T> = Resource<Rc<Vec<GranularItem<T>>>>;
-
-fn get_unique_id() -> u64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(1);
-    COUNTER.fetch_add(1, Ordering::Relaxed)
-}
 
 /// Per-item storage holding the server-provided original and an optional optimistic override.
 pub struct ListItem<V: Clone + PartialEq + 'static> {
@@ -144,6 +138,8 @@ pub struct LazyListCache<T: CollectionKey + 'static> {
     list_request: Rc<RequestBuilder>,
     /// If request for the list is queued
     list_queued: Rc<ValueMut<bool>>,
+    /// If a forced update came while `list_queued`
+    list_again: Rc<ValueMut<bool>>,
     /// Map response for the list
     list_map_response: MapResponseCallback<Vec<T::Value>>,
 
@@ -158,6 +154,10 @@ pub struct LazyListCache<T: CollectionKey + 'static> {
     /// [`rollback`](LazyListCache::rollback) fully removes these instead of merely clearing
     /// the override, so a failed create doesn't leave its draft visible in the list.
     optimistic_placeholders: Rc<HashMapMut<T::Key, ()>>,
+
+    /// When a row was last saved, deleted or fetched alone, by [`get_unique_id`]. Kept only for
+    /// the answers still to come, see [`changed_since`](Self::changed_since).
+    changed: Rc<HashMapMut<T::Key, u64>>,
 }
 
 impl<T: CollectionKey> std::fmt::Debug for LazyListCache<T> {
@@ -176,12 +176,14 @@ impl<T: CollectionKey> Clone for LazyListCache<T> {
             keys: self.keys.clone(),
             items: self.items.clone(),
             list_queued: self.list_queued.clone(),
+            list_again: self.list_again.clone(),
             list_request: self.list_request.clone(),
             list_map_response: self.list_map_response.clone(),
             item_request: self.item_request.clone(),
             item_map_response: self.item_map_response.clone(),
             item_queued: self.item_queued.clone(),
             optimistic_placeholders: self.optimistic_placeholders.clone(),
+            changed: self.changed.clone(),
         }
     }
 }
@@ -209,6 +211,7 @@ impl<T: CollectionKey> LazyListCache<T> {
         let list_map_response: MapResponseCallback<Vec<T::Value>> = Rc::new(map_response);
         let items = Rc::new(HashMapMut::new());
         let optimistic_placeholders = Rc::new(HashMapMut::new());
+        let changed = Rc::new(HashMapMut::new());
 
         // The initial values are passed to `Value::new` rather than set afterwards, as `new` can be
         // called inside a computed or a render, where setting a value is not allowed.
@@ -242,10 +245,12 @@ impl<T: CollectionKey> LazyListCache<T> {
             let items = items.clone();
             let keys = keys.clone();
             let optimistic_placeholders = optimistic_placeholders.clone();
+            let changed = changed.clone();
             move || {
                 // Dropped once the maps are let go
                 let _rows = items.mem_replace(Default::default());
                 let _placeholders = optimistic_placeholders.mem_replace(Default::default());
+                let _changed = changed.mem_replace(Default::default());
                 keys.set(Rc::default());
             }
         };
@@ -261,12 +266,14 @@ impl<T: CollectionKey> LazyListCache<T> {
             keys,
             items,
             list_queued: Rc::new(ValueMut::new(false)),
+            list_again: Rc::new(ValueMut::new(false)),
             list_request: Rc::new(request),
             list_map_response,
             item_request: None,
             item_map_response: None,
             item_queued: Rc::new(HashMapMut::new()),
             optimistic_placeholders,
+            changed,
         }
     }
 
@@ -302,11 +309,23 @@ impl<T: CollectionKey> LazyListCache<T> {
 
         let self_clone = self.clone();
         get_driver().spawn(async move {
-            let response = fetch_with_current_token(&req_fn(&key)).await;
+            // An answer from before `forget` is dropped, and the item asked for again
+            let (sent, response) = loop {
+                let (sent, response) = fetch_with_current_token(&req_fn(&key)).await;
+                if !self_clone.state.forgotten_since(sent) {
+                    break (sent, response);
+                }
+            };
             let new_value = response.into(resp_fn.as_ref());
 
-            if let Ok(item) = new_value {
+            if let Ok(item) = new_value
+                && !self_clone.changed_since(&T::get_key(&item), sent)
+            {
                 let item_key = T::get_key(&item);
+                // The answer for a list asked for earlier doesn't take it back
+                self_clone.changed.insert(item_key.clone(), sent);
+                // The server has it, so `rollback` of an edit shown before that keeps the row
+                self_clone.optimistic_placeholders.remove(&item_key);
                 if self_clone
                     .items
                     .must_change(&item_key, |list_item| list_item.original.set(item.clone()))
@@ -475,8 +494,13 @@ impl<T: CollectionKey> LazyListCache<T> {
     }
 
     /// Clear the cache so it will refetch on next access.
+    ///
+    /// The answer to a request already on its way may be from before this call, so it's dropped,
+    /// and the request goes again if something still reads the list. Called more often than the
+    /// server answers, it leaves nothing to show: to poll, use
+    /// [`force_update`](Self::force_update) with `false`.
     pub fn forget(&self) {
-        self.state.set(ListCacheState::Uninitialized);
+        self.state.forget();
     }
 
     /// Fetch the list again now.
@@ -484,6 +508,9 @@ impl<T: CollectionKey> LazyListCache<T> {
     /// Without `with_loading` what there is, f. ex. the rows on the page, stays until the answer
     /// comes and replaces it - an error as well. With it the list is [`Resource::Loading`] until
     /// then.
+    ///
+    /// The answer to a request already on its way may be from before this call, so one more
+    /// request follows it.
     pub fn force_update(&self, with_loading: bool) {
         self.update(with_loading, true);
     }
@@ -547,6 +574,7 @@ impl<T: CollectionKey> LazyListCache<T> {
             self.items.insert(key.clone(), ListItem::new(item));
         }
         self.optimistic_placeholders.remove(&key);
+        self.mark_changed(&key);
         self.keys.change(|current_keys| {
             if !current_keys.contains(&key) {
                 Rc::make_mut(current_keys).push(key);
@@ -581,6 +609,8 @@ impl<T: CollectionKey> LazyListCache<T> {
             self.items.insert(new_key.clone(), ListItem::new(item));
         }
         self.optimistic_placeholders.remove(&new_key);
+        self.mark_changed(old_key);
+        self.mark_changed(&new_key);
         // Replace old_key with new_key in the ordered keys list, preserving position.
         self.keys.change(|keys| {
             let keys = Rc::make_mut(keys);
@@ -603,6 +633,7 @@ impl<T: CollectionKey> LazyListCache<T> {
     pub fn remove_item(&self, key: &T::Key) {
         self.items.remove(key);
         self.optimistic_placeholders.remove(key);
+        self.mark_changed(key);
         self.keys
             .change(|current_keys| Rc::make_mut(current_keys).retain(|k| k != key));
     }
@@ -621,6 +652,7 @@ impl<T: CollectionKey> LazyListCache<T> {
         self.items.must_change(key, |list_item| {
             transaction(|ctx| {
                 if let Some(override_val) = list_item.override_val.get(ctx) {
+                    self.mark_changed(key);
                     if let Some(override_val) = override_val {
                         list_item.original.set(override_val.clone());
                         list_item.override_val.set(None);
@@ -677,19 +709,38 @@ impl<T: CollectionKey> LazyListCache<T> {
         })
     }
 
-    fn update(&self, with_loading: bool, force: bool) {
-        if self.list_queued.get() {
-            return;
+    /// Remembers that the row has just been saved or deleted.
+    fn mark_changed(&self, key: &T::Key) {
+        // With no request on its way, all the answers to come are from after this
+        if self.list_queued.get() || self.item_queued.get(key).is_some() {
+            self.changed.insert(key.clone(), get_unique_id());
         }
-        self.list_queued.set(true);
+    }
 
+    /// Whether the row has changed since a request was `sent`. The answer may be from before that,
+    /// so it leaves the row as it is.
+    fn changed_since(&self, key: &T::Key, sent: u64) -> bool {
+        self.changed.get(key).is_some_and(|changed| changed > sent)
+    }
+
+    fn update(&self, with_loading: bool, force: bool) {
         if with_loading {
             self.state.set(ListCacheState::Loading);
         }
 
+        if self.list_queued.get() {
+            if force {
+                self.list_again.set(true);
+            }
+            return;
+        }
+        self.list_queued.set(true);
+
         let self_clone = self.clone();
 
         get_driver().spawn(async move {
+            // The request goes only now, so a forced update that came since then needs no other
+            let force = self_clone.list_again.change(std::mem::take) || force;
             let state = transaction(|ctx| self_clone.state.get(ctx));
             let nothing_yet = matches!(state, None | Some(ListCacheState::Uninitialized));
 
@@ -699,29 +750,47 @@ impl<T: CollectionKey> LazyListCache<T> {
                     self_clone.state.set(ListCacheState::Loading);
                 }
 
-                let response = fetch_with_current_token(&self_clone.list_request).await;
-                let new_value = response.into(self_clone.list_map_response.as_ref());
+                let (sent, response) = fetch_with_current_token(&self_clone.list_request).await;
 
-                match new_value {
-                    Ok(items_vec) => {
-                        // The rows of the token there was before, if it changed meanwhile, go
-                        self_clone.state.renew();
-                        self_clone.apply_response(items_vec);
-                        self_clone.state.set(ListCacheState::Ready);
-                    }
-                    Err(msg) => {
-                        self_clone.state.set(ListCacheState::Error(msg));
+                // One from before `forget` is dropped, and asked for again below if someone waits
+                if !self_clone.state.forgotten_since(sent) {
+                    match response.into(self_clone.list_map_response.as_ref()) {
+                        Ok(items_vec) => {
+                            // The rows of the token there was before, if it changed meanwhile, go
+                            self_clone.state.renew();
+                            self_clone.apply_response(items_vec, sent);
+                            self_clone.state.set(ListCacheState::Ready);
+                        }
+                        Err(msg) => {
+                            self_clone.state.set(ListCacheState::Error(msg));
+                        }
                     }
                 }
             }
 
             self_clone.list_queued.set(false);
+            if self_clone.list_again.get() || self_clone.state.is_wanted() {
+                self_clone.update(false, true);
+            }
         });
     }
 
-    fn apply_response(&self, new_items: Vec<T::Value>) {
-        let new_keys: Vec<T::Key> = new_items.iter().map(T::get_key).collect();
-        let new_key_set: HashSet<T::Key> = new_keys.iter().cloned().collect();
+    /// Takes in the answer to a request sent at `sent`. The rows changed since then stay as they
+    /// are, and the deleted ones don't come back.
+    fn apply_response(&self, new_items: Vec<T::Value>, sent: u64) {
+        let mut new_keys: Vec<T::Key> = new_items
+            .iter()
+            .map(T::get_key)
+            .filter(|key| {
+                !self.changed_since(key, sent) || self.items.get_and_map(key, |_| ()).is_some()
+            })
+            .collect();
+        let mut new_key_set: HashSet<T::Key> = new_keys.iter().cloned().collect();
+        for key in transaction(|ctx| self.keys.get(ctx)).iter() {
+            if self.changed_since(key, sent) && new_key_set.insert(key.clone()) {
+                new_keys.push(key.clone());
+            }
+        }
 
         // Remove items no longer present in the response.
         self.items.retain(|k, _| new_key_set.contains(k));
@@ -729,6 +798,9 @@ impl<T: CollectionKey> LazyListCache<T> {
         // Update originals for existing items; insert new ones.
         for item in new_items {
             let key = T::get_key(&item);
+            if self.changed_since(&key, sent) {
+                continue;
+            }
             if self
                 .items
                 .must_change(&key, |list_item| list_item.original.set(item.clone()))
@@ -740,8 +812,13 @@ impl<T: CollectionKey> LazyListCache<T> {
 
         // Server response is the source of truth — every key it returns is now confirmed,
         // and any unreturned placeholder has just been dropped above. Either way, no entry
-        // remains a placeholder after a refresh.
-        self.optimistic_placeholders.retain(|_, _| false);
+        // remains a placeholder after a refresh - unless its key has changed since, as a
+        // temporary id may be in use again.
+        self.optimistic_placeholders
+            .retain(|key, _| self.changed_since(key, sent));
+        // The next list is asked for only now, so what is left is for the items on their way
+        self.changed
+            .retain(|key, _| self.item_queued.get(key).is_some());
 
         self.keys.set(Rc::new(new_keys));
     }
@@ -803,7 +880,7 @@ mod tests {
     }
 
     fn seed(cache: &LazyListCache<ItemKey>) {
-        cache.apply_response(vec![
+        let items = vec![
             Item {
                 id: 1,
                 name: "One".to_string(),
@@ -816,7 +893,8 @@ mod tests {
                 id: 3,
                 name: "Three".to_string(),
             },
-        ]);
+        ];
+        cache.apply_response(items, get_unique_id());
         cache.state.set(ListCacheState::Ready);
     }
 
@@ -1079,7 +1157,7 @@ mod tests {
         });
 
         // Server returns updated data
-        cache.apply_response(vec![
+        let items = vec![
             Item {
                 id: 1,
                 name: "One-v2".to_string(),
@@ -1092,7 +1170,8 @@ mod tests {
                 id: 3,
                 name: "Three-v2".to_string(),
             },
-        ]);
+        ];
+        cache.apply_response(items, get_unique_id());
         cache.state.set(ListCacheState::Ready);
 
         // get() applies overrides: item 2 keeps its override, while un-overridden rows show the
@@ -1891,6 +1970,306 @@ mod tests {
         first.answer(200, names(&["One"]));
         assert_eq!(names_in(&cache), ["One"]);
         assert!(requests().is_empty(), "asked again");
+    }
+
+    /// Two rows deleted one after the other, and the list asked for again after each.
+    #[test]
+    fn test_update_during_another_asks_once_more() {
+        let cache = make_parsing_cache();
+        let _page = cache.to_computed().subscribe(|_| {});
+        request().answer(200, names(&["One", "Two", "Three"]));
+
+        cache.force_update(false);
+        let before_the_second = request();
+        cache.force_update(false);
+        cache.force_update(false);
+        assert!(requests().is_empty(), "two on their way");
+        before_the_second.answer(200, names(&["One", "Two"]));
+        assert_eq!(names_in(&cache), ["One", "Two"]);
+
+        request().answer(200, names(&["One"]));
+        assert_eq!(names_in(&cache), ["One"]);
+        assert!(requests().is_empty(), "asked again");
+    }
+
+    #[test]
+    fn test_updates_before_the_request_goes_are_one() {
+        let cache = make_parsing_cache();
+        let _page = cache.to_computed().subscribe(|_| {});
+        cache.force_update(true);
+        cache.force_update(false);
+
+        let only = request();
+        transaction(|ctx| assert_eq!(cache.get(ctx), Resource::Loading));
+        only.answer(200, names(&["One"]));
+        assert_eq!(names_in(&cache), ["One"]);
+        assert!(requests().is_empty(), "asked again");
+    }
+
+    #[test]
+    fn test_update_with_loading_during_a_quiet_one_hides_the_rows() {
+        let cache = make_parsing_cache();
+        let _page = cache.to_computed().subscribe(|_| {});
+        request().answer(200, names(&["One"]));
+
+        cache.force_update(false);
+        let quiet = request();
+        cache.force_update(true);
+        transaction(|ctx| assert_eq!(cache.get(ctx), Resource::Loading));
+        quiet.answer(200, names(&["One"]));
+        assert_eq!(names_in(&cache), ["One"]);
+
+        request().answer(200, names(&["Two"]));
+        assert_eq!(names_in(&cache), ["Two"]);
+    }
+
+    /// The server has built its answer before it saved and deleted what the app has in the
+    /// meantime.
+    #[test]
+    fn test_answer_from_before_a_change_does_not_take_it_back() {
+        let cache = make_parsing_cache();
+        let _page = cache.to_computed().subscribe(|_| {});
+        request().answer(200, names(&["One", "Two", "Three", "Four"]));
+
+        cache.force_update(false);
+        let from_before = request();
+        let item = |id, name: &str| Item {
+            id,
+            name: name.to_string(),
+        };
+        cache.update_item(item(1, "One, saved"));
+        cache.remove_item(&2);
+        cache.optimistically_set_item(item(3, "Three, saved"));
+        cache.commit(&3);
+        cache.optimistically_remove_item(&4);
+        cache.commit(&4);
+        cache.optimistically_set_item(item(0, "A draft"));
+        cache.update_item_with_old_key(&0, item(5, "Five, saved"));
+        // Under the same temporary id
+        cache.optimistically_set_item(item(0, "Another draft"));
+
+        from_before.answer(200, names(&["One", "Two", "Three", "Four"]));
+        assert_eq!(
+            names_in(&cache),
+            ["One, saved", "Three, saved", "Five, saved", "Another draft"]
+        );
+        let rows = transaction(|ctx| cache.granular::<fn(&Item) -> bool>(ctx, None));
+        assert!(
+            matches!(rows, Resource::Ready(rows) if rows.len() == 4),
+            "an empty row for one deleted"
+        );
+        cache.rollback(&0);
+        assert_eq!(
+            names_in(&cache),
+            ["One, saved", "Three, saved", "Five, saved"]
+        );
+
+        // The server has them all by now, and it's its rows that count again
+        cache.force_update(false);
+        request().answer(200, names(&["One, by someone else", "Two, made again"]));
+        assert_eq!(
+            names_in(&cache),
+            ["One, by someone else", "Two, made again"]
+        );
+    }
+
+    #[test]
+    fn test_answers_for_an_item_and_the_list_do_not_take_back_what_came_later() {
+        let cache = make_parsing_cache().with_item_fetch(
+            |key| RequestBuilder::get(format!("{SSR_URL}/{key}")),
+            |status, body| {
+                (status == 200).then(|| body.into::<String>().map(|name| Item { id: 1, name }))
+            },
+        );
+        let _page = cache.to_computed().subscribe(|_| {});
+        request().answer(200, names(&["One", "Two"]));
+
+        // The item is asked for after the list, and comes first
+        cache.force_update(false);
+        let list = request();
+        cache.fetch_item(1);
+        request().answer(200, JsJson::String("One, fetched".to_string()));
+        list.answer(200, names(&["One", "Two"]));
+        assert_eq!(names_in(&cache), ["One, fetched", "Two"]);
+
+        // It's saved, and also in the list, before it comes
+        cache.fetch_item(1);
+        let from_before = request();
+        cache.update_item(Item {
+            id: 1,
+            name: "One, saved".to_string(),
+        });
+        cache.force_update(false);
+        request().answer(200, names(&["One, saved", "Two"]));
+        from_before.answer(200, JsJson::String("One, fetched".to_string()));
+        assert_eq!(names_in(&cache), ["One, saved", "Two"]);
+
+        // It's deleted before it comes
+        cache.fetch_item(1);
+        let from_before = request();
+        cache.remove_item(&1);
+        from_before.answer(200, JsJson::String("One, saved".to_string()));
+        assert_eq!(names_in(&cache), ["Two"]);
+    }
+
+    /// The app shows an edit of a row the list doesn't have yet, and the server doesn't save it.
+    #[test]
+    fn test_rollback_keeps_a_row_fetched_while_its_edit_was_shown() {
+        for list_comes_after in [false, true] {
+            let cache = make_parsing_cache().with_item_fetch(
+                |key| RequestBuilder::get(format!("{SSR_URL}/{key}")),
+                |status, body| {
+                    (status == 200).then(|| body.into::<String>().map(|name| Item { id: 2, name }))
+                },
+            );
+            let _page = cache.to_computed().subscribe(|_| {});
+            request().answer(200, names(&["One"]));
+
+            cache.force_update(false);
+            let list = request();
+            cache.fetch_item(2);
+            let fetched = request();
+            cache.optimistically_set_item(Item {
+                id: 2,
+                name: "Two, edited".to_string(),
+            });
+            fetched.answer(200, JsJson::String("Two".to_string()));
+            if list_comes_after {
+                list.answer(200, names(&["One", "Two"]));
+            }
+            assert_eq!(names_in(&cache), ["One", "Two, edited"]);
+
+            cache.rollback(&2);
+            assert_eq!(
+                names_in(&cache),
+                ["One", "Two"],
+                "the list comes after the row: {list_comes_after}"
+            );
+        }
+    }
+
+    /// A page of the list, and the names on it, in turn: `None` is the loading.
+    fn show(
+        cache: &LazyListCache<ItemKey>,
+    ) -> (crate::DropResource, Rc<RefCell<Vec<Option<String>>>>) {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let page = cache.to_computed().subscribe({
+            let seen = seen.clone();
+            move |list| {
+                seen.borrow_mut().push(match list {
+                    Resource::Ready(list) => {
+                        let names: Vec<_> = list.iter().map(|item| item.name.as_str()).collect();
+                        Some(names.join(", "))
+                    }
+                    _ => None,
+                })
+            }
+        });
+        (page, seen)
+    }
+
+    /// The app deletes a row while the list is on its way, and forgets the list.
+    #[test]
+    fn test_forgotten_during_an_update_shows_no_older_answer() {
+        let cache = make_parsing_cache();
+        let (_page, seen) = show(&cache);
+        request().answer(200, names(&["One", "Two", "Three"]));
+
+        cache.force_update(false);
+        let from_before = request();
+        cache.forget();
+        cache.forget();
+        assert!(requests().is_empty(), "two on their way");
+        from_before.answer(200, names(&["One", "Two"]));
+
+        request().answer(200, names(&["One"]));
+        assert!(requests().is_empty(), "asked again");
+        let text = |text: &str| Some(text.to_string());
+        assert_eq!(
+            *seen.borrow(),
+            [None, text("One, Two, Three"), None, text("One")]
+        );
+    }
+
+    /// `forget` alone sends nothing: the next page to show the list does.
+    #[test]
+    fn test_forgotten_with_nobody_reading_waits_for_the_next_read() {
+        let cache = make_parsing_cache();
+        let left = cache.to_computed().subscribe(|_| {});
+        let from_before = request();
+        cache.forget();
+        drop(left);
+        from_before.answer(200, names(&["One", "Two"]));
+        assert!(requests().is_empty(), "asked for the page left");
+
+        let _page = cache.to_computed().subscribe(|_| {});
+        request().answer(200, names(&["One"]));
+        assert_eq!(names_in(&cache), ["One"]);
+    }
+
+    #[test]
+    fn test_forgotten_and_updated_during_another_asks_once_more() {
+        for (forgets_first, with_loading) in
+            [(true, true), (true, false), (false, true), (false, false)]
+        {
+            let cache = make_parsing_cache();
+            let (_page, seen) = show(&cache);
+            let from_before = request();
+            if forgets_first {
+                cache.forget();
+            }
+            cache.force_update(with_loading);
+            if !forgets_first {
+                cache.forget();
+            }
+            from_before.answer(200, names(&["One", "Two"]));
+
+            request().answer(200, names(&["One"]));
+            assert!(requests().is_empty(), "asked again");
+            assert_eq!(*seen.borrow(), [None, Some("One".to_string())]);
+        }
+    }
+
+    /// The item is on its way too, and comes after the list that is newer than it.
+    #[test]
+    fn test_item_forgotten_on_its_way_is_asked_for_again() {
+        let cache = make_parsing_cache().with_item_fetch(
+            |key| RequestBuilder::get(format!("{SSR_URL}/{key}")),
+            |status, body| {
+                (status == 200).then(|| body.into::<String>().map(|name| Item { id: 1, name }))
+            },
+        );
+        let (shown, _page) = show_item(&cache, 1);
+        request().answer(200, names(&["One"]));
+
+        cache.fetch_item(1);
+        let from_before = request();
+        cache.forget();
+        request().answer(200, names(&["One, saved"]));
+        from_before.answer(200, JsJson::String("One, fetched".to_string()));
+        assert_eq!(shown.borrow().as_deref(), Some("One, saved"));
+
+        request().answer(200, JsJson::String("One, saved and fetched".to_string()));
+        assert_eq!(shown.borrow().as_deref(), Some("One, saved and fetched"));
+        assert!(requests().is_empty(), "asked again");
+    }
+
+    /// Ann deletes a row while the list is on its way, and Bob, who logs in then, has one with the
+    /// same key.
+    #[test]
+    fn test_hides_no_row_for_what_the_user_before_did() {
+        let token = Value::new(Some("ann".to_string()));
+        let cache = cache_of(&token);
+        let _page = cache.to_computed().subscribe(|_| {});
+        request().answer(200, names(&["Ann's"]));
+
+        cache.force_update(false);
+        let for_ann = request();
+        cache.remove_item(&1);
+        token.set(Some("bob".to_string()));
+        for_ann.answer(200, names(&["Ann's"]));
+        request().answer(200, names(&["Bob's"]));
+        assert_eq!(names_in(&cache), ["Bob's"]);
     }
 
     /// The page of one item: the name it shows, `None` while there is no such item.

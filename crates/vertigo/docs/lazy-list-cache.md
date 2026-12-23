@@ -211,8 +211,8 @@ keys: [1,2,3,0]   placeholder(0), orig=draft, override=Some(draft)
 The key subtlety: a failed *create* must not leave its draft visible, while a
 failed *edit* of a confirmed row must keep the row. [`rollback`] distinguishes the
 two using `optimistic_placeholders` — which is why [`update_item`] /
-[`update_item_with_old_key`] / [`commit`] all clear the placeholder marker once a row
-is confirmed.
+[`update_item_with_old_key`] / [`commit`], and the answer to [`fetch_item`], all clear the
+placeholder marker once a row is confirmed.
 
 ---
 
@@ -220,8 +220,11 @@ is confirmed.
 
 - [`force_update`]`(with_loading)` re-fetches the list now. With `false` the rows stay until the
   answer comes, f. ex. for a page opened again, and an answer that changes nothing renders
-  nothing anew. With `true` the list is `Loading` until then.
-- [`forget`] resets to `Uninitialized` so the next read refetches.
+  nothing anew. With `true` the list is `Loading` until then. The answer to a request already on
+  its way may be from before the call, so one more request follows it.
+- [`forget`] resets to `Uninitialized` so the next read refetches. The answer to a request
+  already on its way may be from before the call, so it's dropped, and the request goes again if
+  something still reads the list.
 - With [`bearer_auth`](crate::RequestBuilder::bearer_auth), a new token does the same: the
   rows it has are for the previous one, and none of them shows from then on, nor their
   optimistic edits. An answer on its way then is dropped, and the request goes again with the
@@ -232,6 +235,8 @@ is confirmed.
   `override_val` edits on still-present keys are *preserved* (so an in-flight
   optimistic edit survives a background refresh and still shows in every read;
   rolling it back then reveals the refreshed server value underneath).
+- A row committed, removed or fetched with [`fetch_item`] after the request was sent stays as it
+  is, as the response may be from before that.
 
 ---
 
@@ -239,7 +244,10 @@ is confirmed.
 
 If [`with_item_fetch`] was configured, [`fetch_item`]`(key)` fetches a single item
 and updates its `original` (inserting it and appending the key if it wasn't
-present). In-flight requests for the same key are deduplicated. Without
+present). An optimistic edit of the item stays, and rolling it back then reveals
+what was fetched. In-flight requests for the same key are deduplicated. If the item is
+committed or removed before the answer comes, the answer changes nothing. If the
+list is forgotten before that, the item is fetched again. Without
 [`with_item_fetch`] it is a no-op.
 
 ---

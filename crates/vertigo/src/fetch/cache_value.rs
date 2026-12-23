@@ -5,8 +5,16 @@ use crate::{
     dev::SsrFetchResponse,
     driver_module::api::{api_fetch, api_timers},
     fetch::request_builder::RequestBuilder,
+    struct_mut::ValueMut,
     transaction,
 };
+
+/// Grows with each call, so it also tells which of two things came first.
+pub fn get_unique_id() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    COUNTER.fetch_add(1, Ordering::Relaxed)
+}
 
 /// Whom what a cache keeps is for: what the server gives one user isn't for another.
 #[derive(Clone, PartialEq)]
@@ -62,6 +70,8 @@ pub struct CacheValue<T: Clone + PartialEq + 'static> {
     kept: Kept<T>,
     /// What a computed or a subscription reads, see `get`.
     read: Computed<Option<T>>,
+    /// When it was forgotten last, by [`get_unique_id`].
+    forgotten: Rc<ValueMut<u64>>,
 }
 
 fn current(bearer_auth: &Computed<Option<String>>) -> Option<String> {
@@ -73,30 +83,33 @@ fn current(bearer_auth: &Computed<Option<String>>) -> Option<String> {
 const MOST_SENDS: u32 = 5;
 
 /// Sends the request of a cache and waits for the response - the one to the bearer token there is
-/// by then.
+/// by then. Tells also when the request for it was sent, by [`get_unique_id`]: what has happened
+/// since may not be in the response.
 ///
 /// The token may change while the request is on its way, or only come then, on a page shown before
 /// the login. The response is for the token before: a refusal, or the data of another user. So it's
 /// dropped, and the request goes again with the new one - [`MOST_SENDS`] times at most, as a token
 /// that changes more often than the server answers would have it go forever. Then it's an error.
-pub async fn fetch_with_current_token(request: &RequestBuilder) -> RequestResponse {
+pub async fn fetch_with_current_token(request: &RequestBuilder) -> (u64, RequestResponse) {
     let bearer_auth = request.get_bearer_auth();
 
     let mut token = current(&bearer_auth);
     let mut sends = 1;
     loop {
+        let sent_at = get_unique_id();
         let sent = request.clone().to_request(token.clone());
         let result = api_fetch().fetch(sent.clone()).await;
 
         let token_now = current(&bearer_auth);
         if token_now == token {
-            return RequestResponse::new(sent, result);
+            return (sent_at, RequestResponse::new(sent, result));
         }
         if sends == MOST_SENDS {
             let message = format!(
                 "the bearer token changed while each of {MOST_SENDS} requests was on its way"
             );
-            return RequestResponse::new(sent, SsrFetchResponse::Err { message });
+            let error = RequestResponse::new(sent, SsrFetchResponse::Err { message });
+            return (sent_at, error);
         }
         sends += 1;
         token = token_now;
@@ -144,7 +157,11 @@ impl<T: Clone + PartialEq + 'static> CacheValue<T> {
             }
         });
 
-        CacheValue { kept, read }
+        CacheValue {
+            kept,
+            read,
+            forgotten: Rc::new(ValueMut::new(0)),
+        }
     }
 
     /// The value, if it is for the bearer token there is, `None` when it's for another one.
@@ -199,5 +216,24 @@ impl<T: Clone + PartialEq + 'static> CacheValue<T> {
     /// for this one is put next to it.
     pub fn renew(&self) {
         self.kept.renew();
+    }
+
+    /// Lets go of the value, and has [`Self::forgotten_since`] tell which answers go with it.
+    pub fn forget(&self) {
+        self.forgotten.set(get_unique_id());
+        self.kept.set(self.kept.nothing.clone());
+    }
+
+    /// Whether it was forgotten after a request was `sent`. The answer may be from before that, so
+    /// it isn't to be taken in.
+    pub fn forgotten_since(&self, sent: u64) -> bool {
+        self.forgotten.get() > sent
+    }
+
+    /// Whether a computed or a subscription waits for a value: it reads this one, and there is
+    /// nothing, as after [`Self::forget`].
+    pub fn is_wanted(&self) -> bool {
+        self.read.is_watched()
+            && transaction(|context| self.get(context)).as_ref() == Some(&self.kept.nothing)
     }
 }

@@ -6,7 +6,7 @@ use crate::{
     driver_module::api::api_fetch_cache,
     fetch::{
         api_response::{ApiResponse, Payload},
-        cache_value::{CacheValue, fetch_with_current_token},
+        cache_value::{CacheValue, fetch_with_current_token, get_unique_id},
     },
     get_driver,
     struct_mut::ValueMut,
@@ -16,12 +16,6 @@ use crate::{
 use super::request_builder::{RequestBuilder, ResponseBody};
 
 type MapResponse<T> = Option<Result<T, String>>;
-
-fn get_unique_id() -> u64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(1);
-    COUNTER.fetch_add(1, Ordering::Relaxed)
-}
 
 /// A structure similar to [Value](crate::Value) but supports Loading/Error states and automatic refresh
 /// after defined amount of time.
@@ -115,11 +109,19 @@ impl<T: PartialEq> LazyCache<T> {
     }
 
     /// Delete value so it will refresh on next access
+    ///
+    /// The answer to a request already on its way may be from before this call, so it's dropped,
+    /// and the request goes again if something still reads the cache. Called more often than the
+    /// server answers, it leaves nothing to show: to poll, use
+    /// [`force_update`](LazyCache::force_update) with `false`.
     pub fn forget(&self) {
         self.cache.forget();
     }
 
     /// Force refresh the value now
+    ///
+    /// The answer to a request already on its way may be from before this call, so one more
+    /// request follows it.
     pub fn force_update(&self, with_loading: bool) {
         self.cache.update(with_loading, true)
     }
@@ -212,6 +214,10 @@ struct Cache {
     id: u64,
     value: CacheValue<ApiResponse>,
     queued: Rc<ValueMut<bool>>,
+    /// If a forced update came while `queued`.
+    again: Rc<ValueMut<bool>>,
+    /// When the request was sent whose answer was taken in last, by [`get_unique_id`].
+    answered: Rc<ValueMut<u64>>,
     request: Rc<RequestBuilder>,
     map_response: Rc<dyn Fn(u32, ResponseBody) -> MapResponse<Payload>>,
 }
@@ -237,6 +243,8 @@ impl Cache {
                 request.get_bearer_auth(),
             ),
             queued: Rc::new(ValueMut::new(false)),
+            again: Rc::new(ValueMut::new(false)),
+            answered: Rc::new(ValueMut::new(0)),
             request: Rc::new(request),
             map_response,
         }
@@ -263,7 +271,7 @@ impl Cache {
     }
 
     fn forget(&self) {
-        self.value.set(ApiResponse::Uninitialized);
+        self.value.forget();
     }
 
     /// A value of the app's own, see [`LazyCache::optimistically_set`].
@@ -280,6 +288,14 @@ impl Cache {
 
     fn update(&self, with_loading: bool, force: bool) {
         if self.queued.get() {
+            if force {
+                self.again.set(true);
+                if with_loading {
+                    let value = self.value.clone();
+                    // In a task, as below, because a render, which may call this, can't set values
+                    get_driver().spawn(async move { value.set(ApiResponse::new_loading()) });
+                }
+            }
             return;
         }
 
@@ -293,42 +309,66 @@ impl Cache {
                 return;
             }
 
+            // The request goes only now, so a forced update that came since then needs no other
+            let force = self_clone.again.change(std::mem::take) || force;
             let api_response = transaction(|context| self_clone.value.get(context));
 
             if force || api_response.is_none_or(|api_response| api_response.needs_update()) {
                 self_clone.fetch(with_loading).await;
             }
 
-            self_clone.queued.set(false);
+            self_clone.unlock();
         });
+    }
+
+    /// Lets the next update in - at once if a forced one has come already, or if the answer was
+    /// dropped and someone still waits for one.
+    fn unlock(&self) {
+        self.queued.set(false);
+        if self.again.get() || self.value.is_wanted() {
+            self.update(false, true);
+        }
     }
 
     async fn refresh(&self) {
         // Held like in `update`, so that reading the cache meanwhile doesn't send a second
         // request. An update already on its way keeps its own - both then fetch, and the
-        // later response stays.
+        // response to the later request stays.
         let locked = !self.queued.get();
         if locked {
             self.queued.set(true);
         }
 
-        self.fetch(false).await;
+        // With its answer dropped, the new value is still to come
+        while !self.fetch(false).await {}
 
         if locked {
-            self.queued.set(false);
+            self.unlock();
         }
     }
 
-    async fn fetch(&self, with_loading: bool) {
+    /// Gives `false` if the answer was dropped, as the cache was forgotten meanwhile.
+    async fn fetch(&self, with_loading: bool) -> bool {
         if with_loading {
             self.value.set(ApiResponse::new_loading());
         }
 
-        let response = fetch_with_current_token(&self.request).await;
+        let (sent, response) = fetch_with_current_token(&self.request).await;
+
+        if self.value.forgotten_since(sent) {
+            return false;
+        }
+        // A `refresh` may have asked later and have its answer already, which is the newer one
+        if self.answered.get() > sent && matches!(self.current(), Resource::Ready(_)) {
+            return true;
+        }
+        self.answered.set(sent);
+
         let expiry = expiry(&self.request);
         let new_value = into_resource(response.into(self.map_response.as_ref()));
 
         self.value.set(ApiResponse::new(new_value, expiry));
+        true
     }
 }
 
@@ -943,6 +983,239 @@ mod tests {
 
     fn text(text: &str) -> Resource<Rc<String>> {
         Resource::Ready(Rc::new(text.to_string()))
+    }
+
+    /// Refreshes it in a task, and tells whether that has ended.
+    fn refresh(cache: &LazyCache<String>) -> Rc<Cell<bool>> {
+        let refreshed = Rc::new(Cell::new(false));
+        get_driver().spawn({
+            let cache = cache.clone();
+            let refreshed = refreshed.clone();
+            async move {
+                cache.refresh().await;
+                refreshed.set(true);
+            }
+        });
+        refreshed
+    }
+
+    /// The app saves something while the value is on its way, and asks for it again.
+    #[test]
+    fn test_lazy_cache_update_during_another_asks_once_more() {
+        let cache = cache_of(&Value::new(None));
+        let (_shown, seen) = show(&cache);
+        let from_before = request();
+        cache.force_update(false);
+        cache.force_update(false);
+        assert!(requests().is_empty(), "two on their way");
+        from_before.answer(200, "before".to_string().to_json());
+
+        request().answer(200, "after".to_string().to_json());
+        assert!(requests().is_empty(), "asked again");
+        assert_eq!(
+            *seen.borrow(),
+            [Resource::Loading, text("before"), text("after")]
+        );
+    }
+
+    #[test]
+    fn test_lazy_cache_updates_before_the_request_goes_are_one() {
+        let cache = cache_of(&Value::new(None));
+        let (_shown, seen) = show(&cache);
+        cache.optimistically_set("the app's".to_string());
+        cache.force_update(false);
+        cache.force_update(false);
+
+        request().answer(200, "the server's".to_string().to_json());
+        assert!(requests().is_empty(), "asked again");
+        assert_eq!(
+            *seen.borrow(),
+            [Resource::Loading, text("the app's"), text("the server's")]
+        );
+    }
+
+    #[test]
+    fn test_lazy_cache_update_with_loading_during_a_quiet_one_shows_it() {
+        let cache = cache_of(&Value::new(None));
+        let (_shown, seen) = show(&cache);
+        request().answer(200, "1".to_string().to_json());
+
+        cache.force_update(false);
+        let quiet = request();
+        cache.force_update(true);
+        settle();
+        assert_eq!(
+            *seen.borrow(),
+            [Resource::Loading, text("1"), Resource::Loading]
+        );
+        quiet.answer(200, "2".to_string().to_json());
+        assert_eq!(seen.borrow().last(), Some(&text("2")));
+
+        request().answer(200, "3".to_string().to_json());
+        assert_eq!(seen.borrow().last(), Some(&text("3")));
+    }
+
+    /// `refresh` ends with its own answer, whatever is to follow.
+    #[test]
+    fn test_lazy_cache_update_during_a_refresh_asks_once_more() {
+        let cache = cache_of(&Value::new(None));
+        let refreshed = refresh(&cache);
+        let from_before = request();
+        cache.force_update(false);
+        from_before.answer(200, "before".to_string().to_json());
+        assert!(refreshed.get());
+
+        request().answer(200, "after".to_string().to_json());
+        assert!(requests().is_empty(), "asked again");
+        transaction(|context| assert_eq!(cache.get(context), text("after")));
+    }
+
+    /// `refresh` asks also while an update is on its way, the answer to which may come last.
+    #[test]
+    fn test_lazy_cache_puts_no_older_answer_over_the_one_to_a_refresh() {
+        let cache = cache_of(&Value::new(None));
+        let (_shown, seen) = show(&cache);
+        let from_before = request();
+        refresh(&cache);
+        request().answer(200, "after".to_string().to_json());
+        from_before.answer(200, "before".to_string().to_json());
+        assert_eq!(*seen.borrow(), [Resource::Loading, text("after")]);
+
+        // It's better than an error, though
+        cache.force_update(false);
+        let from_before = request();
+        refresh(&cache);
+        request().answer(500, JsJson::Null);
+        assert!(matches!(seen.borrow().last(), Some(Resource::Error(_))));
+        from_before.answer(200, "before".to_string().to_json());
+        assert_eq!(seen.borrow().last(), Some(&text("before")));
+    }
+
+    /// The app saves something while the value is on its way, and forgets it.
+    #[test]
+    fn test_lazy_cache_forgotten_during_an_update_shows_no_older_answer() {
+        let cache = cache_of(&Value::new(None));
+        let (_shown, seen) = show(&cache);
+        request().answer(200, "1".to_string().to_json());
+
+        cache.force_update(false);
+        let from_before = request();
+        cache.forget();
+        cache.forget();
+        assert!(requests().is_empty(), "two on their way");
+        from_before.answer(200, "2".to_string().to_json());
+
+        request().answer(200, "3".to_string().to_json());
+        assert!(requests().is_empty(), "asked again");
+        assert_eq!(
+            *seen.borrow(),
+            [Resource::Loading, text("1"), Resource::Loading, text("3")]
+        );
+    }
+
+    /// There is nothing to forget yet, but the answer.
+    #[test]
+    fn test_lazy_cache_forgotten_during_the_first_load_asks_again() {
+        let cache = cache_of(&Value::new(None));
+        let (_shown, seen) = show(&cache);
+        let from_before = request();
+        cache.forget();
+        from_before.answer(500, JsJson::Null);
+
+        // And once more, while that one is on its way
+        let from_before = request();
+        cache.forget();
+        from_before.answer(200, "before".to_string().to_json());
+
+        request().answer(200, "after".to_string().to_json());
+        assert!(requests().is_empty(), "asked again");
+        assert_eq!(*seen.borrow(), [Resource::Loading, text("after")]);
+    }
+
+    /// `forget` alone sends nothing: the next page to show the cache does.
+    #[test]
+    fn test_lazy_cache_forgotten_with_nobody_reading_waits_for_the_next_read() {
+        let cache = cache_of(&Value::new(None));
+        let (left, _) = show(&cache);
+        let from_before = request();
+        cache.forget();
+        drop(left);
+        from_before.answer(200, "before".to_string().to_json());
+        assert!(requests().is_empty(), "asked for the page left");
+
+        let (_shown, seen) = show(&cache);
+        request().answer(200, "after".to_string().to_json());
+        assert_eq!(*seen.borrow(), [Resource::Loading, text("after")]);
+    }
+
+    #[test]
+    fn test_lazy_cache_forgotten_and_updated_during_another_asks_once_more() {
+        for (forgets_first, with_loading) in
+            [(true, true), (true, false), (false, true), (false, false)]
+        {
+            let cache = cache_of(&Value::new(None));
+            let (_shown, seen) = show(&cache);
+            let from_before = request();
+            if forgets_first {
+                cache.forget();
+            }
+            cache.force_update(with_loading);
+            if !forgets_first {
+                cache.forget();
+            }
+            from_before.answer(200, "before".to_string().to_json());
+
+            request().answer(200, "after".to_string().to_json());
+            assert!(requests().is_empty(), "asked again");
+            assert_eq!(*seen.borrow(), [Resource::Loading, text("after")]);
+        }
+    }
+
+    /// `refresh` is to end with the new value in the cache, also with nobody reading it yet.
+    #[test]
+    fn test_lazy_cache_forgotten_during_a_refresh_ends_it_with_the_newer_answer() {
+        let cache = cache_of(&Value::new(None));
+        let refreshed = refresh(&cache);
+        let from_before = request();
+        cache.forget();
+        from_before.answer(200, "before".to_string().to_json());
+        assert!(!refreshed.get(), "the value isn't there yet");
+
+        request().answer(200, "after".to_string().to_json());
+        assert!(refreshed.get());
+        assert!(requests().is_empty(), "asked again");
+        transaction(|context| assert_eq!(cache.get(context), text("after")));
+    }
+
+    #[test]
+    fn test_lazy_cache_keeps_what_the_app_sets_after_forgetting() {
+        let cache = cache_of(&Value::new(None));
+        let (_shown, seen) = show(&cache);
+        let from_before = request();
+        cache.forget();
+        cache.optimistically_set("the app's".to_string());
+        from_before.answer(200, "before".to_string().to_json());
+
+        assert!(requests().is_empty(), "asked again");
+        assert_eq!(*seen.borrow(), [Resource::Loading, text("the app's")]);
+    }
+
+    /// The request that goes again with Bob's token is from after both.
+    #[test]
+    fn test_lazy_cache_forgotten_with_a_new_token_asks_once_more() {
+        let token = Value::new(Some("ann".to_string()));
+        let cache = cache_of(&token);
+        let (_shown, seen) = show(&cache);
+        let for_ann = request();
+        token.set(Some("bob".to_string()));
+        cache.forget();
+        for_ann.answer(200, "ann 1".to_string().to_json());
+
+        let for_bob = request();
+        assert_eq!(for_bob.authorization(), Some("Bearer bob"));
+        for_bob.answer(200, "bob 1".to_string().to_json());
+        assert!(requests().is_empty(), "asked again");
+        assert_eq!(*seen.borrow(), [Resource::Loading, text("bob 1")]);
     }
 
     /// Fetched ahead for Ann, f. ex. by `refresh`, and first shown to Bob.
