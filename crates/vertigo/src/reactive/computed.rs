@@ -157,6 +157,11 @@ impl<T: Clone + PartialEq + 'static> Computed<T> {
         new_computed
     }
 
+    /// Whether a computed or a subscription reads this one now.
+    pub(crate) fn is_watched(&self) -> bool {
+        self.inner.node.graph.is_watched(self.inner.node.id)
+    }
+
     /// Subscribe; the callback runs only when the computed value *changes*.
     pub fn subscribe<R: 'static, F: Fn(T) -> R + 'static>(self, callback: F) -> DropResource {
         let graph = self.inner.node.graph.clone();

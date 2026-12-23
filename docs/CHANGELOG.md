@@ -38,6 +38,17 @@
 * What reads one item with `LazyListCache::get_by_key`, f. ex. the page of that item, hears of the
   item that `fetch_item`, `update_item` or `optimistically_set_item` adds, or `remove_item`
   removes. It went on showing the error that there is no such item, or the item that was gone.
+* `force_update` of a `LazyCache` or a `LazyListCache` called while a request is on its way sends
+  one more after its answer, which may be from before the call, f. ex. without what the app has
+  just saved. The call did nothing then, and `force_update(true)` didn't show the loading either.
+* A row saved, deleted or fetched with `fetch_item` while a `LazyListCache` is being updated stays
+  as it is. The answer, when from before that, took the change back. In the same way, the answer to
+  a request sent before `LazyCache::refresh` replaced the newer value when it came later.
+* `forget` of a `LazyCache` or a `LazyListCache` called while a request is on its way drops the
+  answer to it, which may be from before the call, f. ex. still with the row the app has just
+  deleted. What shows the cache gets a newer one. The older answer stayed until the next update.
+* `LazyListCache::rollback` of an edit keeps the row when `fetch_item` has brought it since the
+  edit was shown. The row went from the list together with the edit, though the server has it.
 * A `Router` hears of a new address also while nothing reads its route. One set then, f. ex. in a
   menu next to the login form, or by the app itself before its first page is shown, was lost: the
   app went on with the page from before under the new address.

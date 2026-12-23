@@ -232,6 +232,10 @@ impl GraphInner {
         self.flush_watch_if_idle();
     }
 
+    pub(crate) fn is_watched(&self, id: NodeId) -> bool {
+        self.edges.is_watched(id)
+    }
+
     pub(crate) fn enter_callback(&self) -> CallbackGuard<'_> {
         self.tx.enter_callback()
     }
