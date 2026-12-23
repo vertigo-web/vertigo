@@ -133,12 +133,19 @@ export class MapNodes {
     public insertBefore(parent: number, child: number, ref_id: number | null | undefined) {
         const parentNode = this.get("insert_before", parent);
         const childNode = this.getAny("insert_before child", child);
+        const refNode = ref_id === null || ref_id === undefined
+            ? null
+            : this.getAny('insert_before ref', ref_id);
 
-        if (ref_id === null || ref_id === undefined) {
-            parentNode.insertBefore(childNode, null);
+        // A node on the page already is moved, f. ex. with its row of a sorted list. `insertBefore`
+        // takes it off the page and puts it back, so it loses the focus, its scroll position and
+        // its running animations, and an iframe loads again. `moveBefore` keeps them, but for the
+        // scroll position in Firefox. It's not in every browser, and it refuses a node that
+        // enters the page or leaves it.
+        if (childNode.isConnected && parentNode.isConnected && 'moveBefore' in parentNode) {
+            parentNode.moveBefore(childNode, refNode);
         } else {
-            const ref_node = this.getAny('insert_before ref', ref_id);
-            parentNode.insertBefore(childNode, ref_node);
+            parentNode.insertBefore(childNode, refNode);
         }
     }
 

@@ -62,6 +62,10 @@
   `callback id not found`.
 * A test on the host with a `Router` in a `#[store]` and something subscribed to its route aborted
   all the tests as it ended.
+* A row of a list that moves to another place, f. ex. in a list sorted by the field the user is
+  typing into, keeps the focus and its running animations, and an iframe in it doesn't load again,
+  in a browser with `moveBefore` (Chrome 133, Firefox 144, not Safari yet). Chrome keeps its scroll
+  position too. The driver took the row off the page and put it back, so the next key went nowhere.
 
 ## 0.15.2 - 2026-12-10
 

@@ -50,6 +50,22 @@ export default [
         ],
     },
     {
+        input: 'crates/vertigo/src/driver_module/src_js/api/command/dom/map_nodes.test.ts',
+        output: [
+            {
+                sourcemap: true,
+                file: 'build/map_nodes.test.js',
+                format: 'cjs',
+            }
+        ],
+        plugins: [
+            typescript({
+                sourceMap: true,
+                inlineSources: true,
+            }),
+        ],
+    },
+    {
         input: 'crates/vertigo/src/driver_module/src_js/api/command/canvas.test.ts',
         output: [
             {

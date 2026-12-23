@@ -12,6 +12,11 @@ use crate::{
 /// **leaves**. Item content updates go through that `Computed` — embed it in
 /// `dom!`, or wrap with [`Computed::render_value`](crate::Computed::render_value).
 ///
+/// A row whose place in the list changes is moved, not rendered again, f. ex. in a list
+/// sorted by the field the user is typing into. In a browser with `moveBefore` (Chrome 133,
+/// Firefox 144) it keeps the focus and its running animations, and in Chrome its scroll
+/// position too. The others take it off the page and put it back, which loses them.
+///
 /// Duplicate keys are skipped (first occurrence is kept).
 ///
 /// Coming from 0.12, where the closure re-ran whenever an item's value changed under an

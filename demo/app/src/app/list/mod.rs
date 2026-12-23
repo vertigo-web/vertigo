@@ -1,5 +1,8 @@
 use vertigo::{Computed, Value, bind, component, css, dom, dom_element, render::render_list};
 
+mod sorted_as_typed;
+use sorted_as_typed::SortedAsTyped;
+
 fn create_item(val: &str) -> (Value<String>, Computed<String>) {
     let v = Value::new(val.to_string());
     let c = v.map(|str| format!("Computed: {str}"));
@@ -113,23 +116,26 @@ pub fn ListDemo() {
     );
 
     dom! {
-        <div css={css_wrapper}>
-            <div css={css_panel.clone()}>
-                <h3>"Left Panel"</h3>
-                <button
-                    css={css! {"margin-bottom: 10px; cursor: pointer; padding: 5px 10px;"}}
-                    on_click={on_add}
-                >
-                    "Add Item"
-                </button>
+        <div>
+            <div css={css_wrapper}>
+                <div css={css_panel.clone()}>
+                    <h3>"Left Panel"</h3>
+                    <button
+                        css={css! {"margin-bottom: 10px; cursor: pointer; padding: 5px 10px;"}}
+                        on_click={on_add}
+                    >
+                        "Add Item"
+                    </button>
 
-                {left_panel}
-            </div>
+                    {left_panel}
+                </div>
 
-            <div css={css_panel}>
-                <h3>"Right Panel"</h3>
-                {right_panel}
+                <div css={css_panel}>
+                    <h3>"Right Panel"</h3>
+                    {right_panel}
+                </div>
             </div>
+            <SortedAsTyped />
         </div>
     }
 }
