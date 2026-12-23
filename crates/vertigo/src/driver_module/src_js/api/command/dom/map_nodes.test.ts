@@ -1,5 +1,5 @@
 // A node on the page that goes to another place is moved, so that it keeps what the browser knows
-// of it, and one that isn't there yet is put in.
+// of it, and one that isn't there yet is put in. An `<ol>` numbers its rows anew after a move.
 
 import { MapNodes } from "./map_nodes";
 
@@ -77,3 +77,43 @@ assert(
     insert(new OldElement(true), new OldElement(true), new OldElement(true)) === 'insertBefore',
     'a browser without moveBefore takes the node off the page and puts it back'
 );
+
+/// An `<ol>`, whose rows the browser numbers anew whenever `reversed` changes
+class OrderedList extends NewElement {
+    nodeName = 'OL';
+    changes = 0;
+
+    constructor(public reversed: boolean) {
+        super(true);
+    }
+
+    toggleAttribute(name: string) {
+        assert(name === 'reversed', 'no other attribute of the list is touched');
+        this.reversed = !this.reversed;
+        this.changes += 1;
+    }
+}
+
+for (const reversed of [false, true]) {
+    const what = reversed ? 'a list counting down' : 'a list';
+    const list = new OrderedList(reversed);
+    const nodes = new MapNodes();
+    nodes.set(PARENT, list as any);
+    nodes.set(CHILD, onPage() as any);
+    nodes.set(REF, offPage() as any);
+
+    nodes.insertBefore(PARENT, REF, null);
+    nodes.renumber();
+    assert(list.changes === 0, `${what} with nothing but a new row is left to the browser`);
+
+    nodes.insertBefore(PARENT, CHILD, null);
+    nodes.insertBefore(PARENT, CHILD, null);
+    assert(list.changes === 0, `${what} isn't numbered anew at every move`);
+
+    nodes.renumber();
+    assert(list.changes === 2, `${what} is numbered anew once, after all the moves`);
+    assert(list.reversed === reversed, `${what} goes on counting the way it did`);
+
+    nodes.renumber();
+    assert(list.changes === 2, `${what} isn't numbered anew after a batch that moved nothing in it`);
+}
