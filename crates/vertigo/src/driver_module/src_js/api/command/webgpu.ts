@@ -28,7 +28,7 @@
 // load, `[5, request, bytes]` with the bytes a read read, `[6, request, width, height, bytes]` with
 // the pixels, see `GpuEvent` in webgpu.rs.
 
-import { CanvasSizes, Size, Tell } from "./canvas_sizes";
+import { CanvasSizes, Tell } from "./canvas_sizes";
 import { crossOriginOf, tainted } from "./image_origin";
 
 const decoder = new TextDecoder("utf-8");
@@ -890,7 +890,7 @@ const scaleOf = (asked: number): number => asked > 0 && Number.isFinite(asked) ?
 
 export class WebGpus {
     private readonly contexts: WeakMap<HTMLCanvasElement, Context> = new WeakMap();
-    private readonly sizes: CanvasSizes = new CanvasSizes((canvas: HTMLCanvasElement, size: Size) => {
+    private readonly sizes: CanvasSizes = new CanvasSizes((canvas, size) => {
         const context = this.contexts.get(canvas);
         if (context === undefined) {
             return false;

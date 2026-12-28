@@ -13,7 +13,6 @@
 /examples/build
 /node_modules
 /target
-package-lock.json
 
 **/*.swp
 **/*.rs.bk
