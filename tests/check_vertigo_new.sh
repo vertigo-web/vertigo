@@ -28,7 +28,7 @@ echo "*** Testing frontend template***"
 ./vertigo new frontend_app --template frontend
 cd frontend_app
 # Use local version of vertigo
-sed -i "s/vertigo = .*/vertigo = { path = \"..\/..\/..\/crates\/vertigo\" }/" Cargo.toml
+sed -i.bak "s/vertigo = .*/vertigo = { path = \"..\/..\/..\/crates\/vertigo\" }/" Cargo.toml
 # Intercept workspace detection (fullstack template already got it)
 echo "[workspace]" >> Cargo.toml
 ln -s "${MAIN_TARGET_DIR}" target
@@ -40,9 +40,9 @@ echo "*** Testing fullstack template***"
 
 ./vertigo new fullstack_app --template fullstack
 cd fullstack_app
-sed -i "s/vertigo = .*/vertigo = { path = \"..\/..\/..\/..\/crates\/vertigo\" }/" frontend/Cargo.toml
-sed -i "s/vertigo = .*/vertigo = { path = \"..\/..\/..\/..\/crates\/vertigo\" }/" backend/Cargo.toml
-sed -i "s/vertigo-cli = .*/vertigo-cli = { path = \"..\/..\/..\/..\/crates\/vertigo-cli\" }/" backend/Cargo.toml
+sed -i.bak "s/vertigo = .*/vertigo = { path = \"..\/..\/..\/..\/crates\/vertigo\" }/" frontend/Cargo.toml
+sed -i.bak "s/vertigo = .*/vertigo = { path = \"..\/..\/..\/..\/crates\/vertigo\" }/" backend/Cargo.toml
+sed -i.bak "s/vertigo-cli = .*/vertigo-cli = { path = \"..\/..\/..\/..\/crates\/vertigo-cli\" }/" backend/Cargo.toml
 
 ln -s "${MAIN_TARGET_DIR}" target
 ../vertigo build --release-mode false --wasm-opt true
