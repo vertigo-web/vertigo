@@ -1,72 +1,62 @@
 <!-- markdownlint-configure-file { "no-duplicate-heading": { "siblings_only": true } } -->
 
 <!-- markdownlint-disable-next-line first-line-h1 -->
-## Unreleased
+## 0.15.3 - 2026-12-28
 
 ### Added
 
-* `hook_parent_message` on any element gets the messages the page holding the app in a frame sends
-  to it with `postMessage`, f. ex. the access token of whoever is logged into that page - with
-  their origin, and only from the parent window. What the parent sent before the wasm started comes
-  first, right after the first render, to the hooks there are then.
+* `hook_parent_message` on elements: the messages the page holding the app in a frame sends to it
+  with `postMessage`, as a `MessageEvent`, also the ones from before the app started.
+
+### Changed
+
+* vertigo-cli needs wasmtime 52.0.1 (RUSTSEC-2026-0691, -0692, -0693), actix-web 4.25, awc 3.12
+  and actix-http 3.24 (GHSA-5278-v7c3-446q, GHSA-89wv-w357-6wpv).
 
 ### Fixed
 
-* The messages the frames of a page sent before the app started come to `on_message` in the order
-  they were sent. With more than one frame, all of one frame's came before those of the next.
-* A `LazyCache` with `bearer_auth` whose token came or changed while its request was on its way
-  kept the answer to the old one, f. ex. a 401 from before the login, or the data of the previous
-  user. It asks again with the new token now, five times at most - then it has an error.
-* A `LazyCache` fetched with one token and read with another, f. ex. after `refresh`, gave what it
-  had fetched with the old one: to a page shown after the change, and to a read in a transaction.
-* A value given to a `LazyCache` on the page with `optimistically_set` in the event that set a new
-  token, f. ex. on login, was dropped, and the cache asked the server again.
-* A `LazyListCache` with `bearer_auth` asks again once the token changes, as a `LazyCache` does -
-  also a token refreshed for the same user. It kept what it had, f. ex. a 401, or the rows of the
-  previous user, with their optimistic edits.
-* Leaving a page and forgetting its `LazyListCache` in one transaction, the address first, no longer
-  fetches the list again for the page left.
-* A `WsCollection` whose `AuthTokenProvider` gave no token yet stayed loading until the socket
-  connected again. Its `Subscribe` goes out as soon as there is a token now.
-* A `WsCollection` dropped in the event it was made in stayed subscribed on the server, as its
-  `Unsubscribe` went before its `Subscribe`.
-* A `WsSocket` subscribes on a new connection in the order the subscriptions were made, not in a
-  random one.
-* `LazyListCache::force_update(false)` keeps the rows on the page until the answer comes, as in a
-  `LazyCache`. It took them away for that time and showed the list as loading, whatever it was
-  given.
-* What reads one item with `LazyListCache::get_by_key`, f. ex. the page of that item, hears of the
-  item that `fetch_item`, `update_item` or `optimistically_set_item` adds, or `remove_item`
-  removes. It went on showing the error that there is no such item, or the item that was gone.
-* `force_update` of a `LazyCache` or a `LazyListCache` called while a request is on its way sends
-  one more after its answer, which may be from before the call, f. ex. without what the app has
-  just saved. The call did nothing then, and `force_update(true)` didn't show the loading either.
-* A row saved, deleted or fetched with `fetch_item` while a `LazyListCache` is being updated stays
-  as it is. The answer, when from before that, took the change back. In the same way, the answer to
-  a request sent before `LazyCache::refresh` replaced the newer value when it came later.
-* `forget` of a `LazyCache` or a `LazyListCache` called while a request is on its way drops the
-  answer to it, which may be from before the call, f. ex. still with the row the app has just
-  deleted. What shows the cache gets a newer one. The older answer stayed until the next update.
-* What the app changes in a `LazyListCache` after its `bearer_auth` token has changed, f. ex. after
-  a login, is for the new user, also while nothing shows the list. A row saved, deleted or fetched
-  with `fetch_item` then went among those of the user before, f. ex. of a guest, who saw it after
-  the logout, and an answer from before the change could take it back. The same happened to a row
-  changed in the event of the login itself, and to a value changed in it with
-  `LazyCache::optimistically_change`.
-* `LazyListCache::rollback` of an edit keeps the row when `fetch_item` has brought it since the
-  edit was shown. The row went from the list together with the edit, though the server has it.
-* A `Router` hears of a new address also while nothing reads its route. One set then, f. ex. in a
-  menu next to the login form, or by the app itself before its first page is shown, was lost: the
-  app went on with the page from before under the new address.
+* With more than one frame on a page, `on_message` got the messages from before the app started
+  frame by frame, not in the order they were sent.
+* A `LazyCache` whose `bearer_auth` token changed while its request was on its way kept the answer
+  to the old one, f. ex. a 401 from before the login. It asks again, five times at most.
+* A `LazyCache` could give a page or a `transaction` what it had fetched with the previous token.
+* A value given to a `LazyCache` with `optimistically_set` in the event that set a new token,
+  f. ex. on login, was dropped.
+* A `LazyListCache` with `bearer_auth` kept a 401, or the rows of the previous user, when the token
+  changed. It asks again, also with a token refreshed for the same user.
+* Leaving a page and forgetting its `LazyListCache` in one transaction, the address first, fetched
+  the list again.
+* A `WsCollection` whose `AuthTokenProvider` gave no token yet stayed loading until a reconnect.
+  The provider is asked again after each transaction, so it should only read the token.
+* A `WsCollection` dropped in the event it was made in stayed subscribed on the server.
+* A callback of `WsSocket::subscribe` that dropped its own subscription, f. ex. by closing the page
+  of a `WsCollection`, was freed while it still ran.
+* A `WsSocket` subscribed on a new connection in a random order, not the one the subscriptions were
+  made in.
+* `LazyListCache::force_update(false)` showed the list as loading. It keeps the rows until the
+  answer comes.
+* What read an item with `LazyListCache::get_by_key` didn't hear of it being added or removed,
+  f. ex. by `fetch_item` or `remove_item`.
+* `force_update` of a `LazyCache` or a `LazyListCache` did nothing while an earlier request was on
+  its way. It sends one more after the answer to that.
+* The answer to a request of a `LazyListCache` took back a row the app had saved, deleted or
+  fetched with `fetch_item` since the request was sent.
+* The answer to an older request replaced the one to `LazyCache::refresh` when it came later.
+* `forget` of a `LazyCache` or a `LazyListCache` kept the answer already on its way, f. ex. still
+  with a row just deleted. It drops it, so to poll, use `force_update(false)`.
+* `LazyListCache::rollback` of an edit removed the whole row, though `fetch_item` had brought it.
+* A `Router` didn't hear of an address set while nothing read its route, f. ex. in a menu next to
+  the login form, so the app went on with the page from before.
 * Leaving a page with a `Router` of its own, by a link or Back, logged the error
   `callback id not found`.
 * A test on the host with a `Router` in a `#[store]` and something subscribed to its route aborted
   all the tests as it ended.
-* A row of a list that moves to another place, f. ex. in a list sorted by the field the user is
-  typing into, keeps the focus, its running animations and its scroll position, and an iframe in it
-  doesn't load again, in a browser with `moveBefore` (Chrome 133, Firefox 144, not Safari yet).
-  Chrome keeps the caret since 147, and Firefox the scroll position since 158. The driver took the
-  row off the page and put it back, so the next key went nowhere.
+* A row moved in a list, f. ex. one sorted by the field typed into, lost the focus, its scroll
+  position and animations. Recent Chrome and Firefox keep them, Safari not yet (see `render_list`).
+
+### Internals
+
+* The JS bundle is built with rollup 5.
 
 ## 0.15.2 - 2026-12-10
 
