@@ -96,6 +96,10 @@ take an [`AttrGroup`](crate::AttrGroup) prop.
   - `on_scroll` - a [`ScrollEvent`](crate::ScrollEvent): where the element's content is scrolled to.
     `hook_scroll` gets it for the page, f. ex. to show a button back to the top once it's
     scrolled.
+  - `on_message` - a [`MessageEvent`](crate::MessageEvent): what the page in an `<iframe>` sends
+    with `postMessage`. `hook_parent_message` gets what the page holding the app in a frame sends.
+    Put it on an element that's there from the start, or it misses what was sent before. Check
+    `message.origin` before trusting either.
 
   Find all of them as the `on_*` methods of [`DomElement`](crate::DomElement).
 - Styles: `css={...}` with a [`css!`](crate::css) value, or tailwind with `tw="flex gap-2"`.
