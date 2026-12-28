@@ -21,9 +21,11 @@ vertigo? Read [crates/vertigo/docs/agents.md](crates/vertigo/docs/agents.md) ins
     together with the wasm, where what wasm asks of the browser goes. A chunk may import
     nothing (vertigo-cli renames
     `wasm_run.js`), and `rollup.config.mjs` fails the build otherwise. What the bundle goes
-    through - rollup, its plugins, typescript, tslib, terser - is pinned in `package.json`:
-    `package-lock.json` isn't committed, and a different version of any of them builds other
+    through - rollup, its plugins, typescript, tslib, terser - is pinned in `package.json`, and
+    what those depend on in `package-lock.json`: a different version of any of them builds other
     bytes, and so other chunk names. A newer one is a commit of its own, with what it builds.
+    The lint tools are pinned too, since a new version can bring new rules. Write a new lockfile
+    with npm 11 or newer: npm 10 leaves out the binaries of other platforms.
   - `docs/` - long-form guides embedded in rustdoc as `vertigo::guides::*` (see `src/lib.rs`)
 - `crates/vertigo-macro` - the proc macros: `dom!`, `css!`, `#[component]`, `#[store]`,
   `bind!` and friends

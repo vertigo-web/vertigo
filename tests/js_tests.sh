@@ -1,7 +1,8 @@
 #!/bin/bash
 set -e
 
-npm install
+# Installs exactly what package-lock.json holds, and fails if package.json asks for something else
+npm ci
 
 echo "Linting TS"
 npm run lint

@@ -23,7 +23,7 @@
 // A canvas taken off the page loses its context at once: its memory on the GPU goes then, not when
 // the browser collects the canvas, and it counts no more to the contexts a page may have.
 
-import { CanvasSizes, Size, Tell } from "./canvas_sizes";
+import { CanvasSizes, Tell } from "./canvas_sizes";
 import { crossOriginOf, tainted } from "./image_origin";
 
 const decoder = new TextDecoder("utf-8");
@@ -472,7 +472,7 @@ class Context {
 export class WebGls {
     // `null` for a canvas without WebGL 2 in the browser.
     private readonly contexts: WeakMap<HTMLCanvasElement, Context | null> = new WeakMap();
-    private readonly sizes: CanvasSizes = new CanvasSizes((canvas: HTMLCanvasElement, size: Size) => {
+    private readonly sizes: CanvasSizes = new CanvasSizes((canvas, size) => {
         const context = this.contexts.get(canvas);
         if (!context) {
             return false;

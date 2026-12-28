@@ -82,7 +82,7 @@ export class SocketConnection {
         const socket = new WebSocket(host);
         // Binary frames as `ArrayBuffer`s, which can be read at once, unlike the default `Blob`s.
         socket.binaryType = 'arraybuffer';
-        let isClose: boolean = false;
+        let isClose = false;
 
         console.info(log.formatLog('starting ...'));
 
@@ -105,7 +105,7 @@ export class SocketConnection {
 
         const socketConnection = new SocketConnection(
             closeSocket,
-            (message: FrameData) => {
+            (message) => {
                 if (isClose) {
                     return;
                 }
@@ -163,7 +163,7 @@ export class SocketConnection {
         timeout_connection: number,
         onMessage: OnMessageType,
     ): SocketConnectionController {
-        let isConnect: boolean = true;
+        let isConnect = true;
         // The latest attempt, still connecting or open. `dispose` has to close it in either
         // state - a socket that finished connecting after `dispose` would otherwise stay open,
         // unseen by the app, until the page goes away.
