@@ -37,6 +37,8 @@
   changes.
 * vertigo-cli: `vertigo watch --port-watch` told the page another port, but the server stayed on
   5555, so the page didn't reload and a second app couldn't be watched at the same time.
+* vertigo-cli: `vertigo watch --help` listed `--precompress` twice, the second time as the option of
+  `vertigo build`, which doesn't work there. Only the server's is left.
 
 [#539]: https://github.com/vertigo-web/vertigo/issues/539
 [#595]: https://github.com/vertigo-web/vertigo/issues/595
