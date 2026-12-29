@@ -1,3 +1,4 @@
+mod build_order;
 mod canvas;
 mod children;
 mod click_event;

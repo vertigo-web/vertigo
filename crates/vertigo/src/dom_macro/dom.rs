@@ -219,8 +219,8 @@ impl EmbedDom for &AttrGroupValue {
 /// this trait is for a type which renders real DOM.
 ///
 /// The message carries its own advice because the `dom!` macro calls `EmbedDom::embed(value)`
-/// directly, and rustc renders only the message - not the label or the notes - for a failed
-/// bound on a trait function called that way.
+/// directly for a child of a component, and rustc renders only the message - not the label or the
+/// notes - for a failed bound on a trait function called that way.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be embedded in `dom!` - a printable type opts in with `impl vertigo::DomDisplay for YourType {{}}`, a type which renders DOM implements `vertigo::EmbedDom`",
     label = "no `EmbedDom` impl for `{Self}`",
