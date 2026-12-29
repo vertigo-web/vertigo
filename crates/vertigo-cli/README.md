@@ -43,6 +43,10 @@ vertigo new my_blog
 The project comes with an `AGENTS.md` and a `CLAUDE.md` for coding agents. Add
 `--no-agent-files` to leave them out.
 
+The directory may exist already, f. ex. a repository you have just cloned, and `vertigo new .`
+makes the project in the current one. No file there gets overwritten: if one is in the way,
+nothing is written and the error names it. An existing `.gitignore` gets the lines it lacks.
+
 ### Build the project
 
 ```sh
@@ -73,12 +77,15 @@ To see an example generate a fullstack project:
 vertigo new --template fullstack my_blog
 ```
 
-And run the backend (builds frontend automatically as a dependency):
+And run the backend with [just](https://just.systems) (builds frontend automatically as
+a dependency):
 
 ```sh
 cd my_blog
-cargo make run-be
+just run-be
 ```
+
+`just` alone lists the project's other recipes.
 
 ## Error codes returned from `vertigo-cli` commands
 
@@ -114,7 +121,7 @@ cargo make run-be
 
 `16` Watch Pipe Broken
 
-`17` New Project Dir Not Empty
+`17` New Project Dir Not Empty (it has some of the project's files already)
 
 `18` New Project Can't Create Dir
 

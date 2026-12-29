@@ -1,6 +1,23 @@
 <!-- markdownlint-configure-file { "no-duplicate-heading": { "siblings_only": true } } -->
 
 <!-- markdownlint-disable-next-line first-line-h1 -->
+## Unreleased
+
+### Added
+
+* vertigo-cli: `vertigo new` makes the project also in a directory that has files already, f. ex.
+  a repository just cloned, and `vertigo new .` in the current one. It overwrites none of them: if
+  one is in the way, it writes nothing and names it. A `.gitignore` gets the lines it lacks. [#595]
+
+### Fixed
+
+* vertigo-cli: `just` alone in a project made from the fullstack template removed everything built.
+  It lists the recipes, each with a description now. [#595]
+* vertigo-cli: `vertigo new my_app/`, with the slash a shell adds when it completes a directory's
+  name, named the package `my_app/`, which cargo refuses.
+
+[#595]: https://github.com/vertigo-web/vertigo/issues/595
+
 ## 0.15.3 - 2026-12-28
 
 ### Added
