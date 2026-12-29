@@ -11,6 +11,8 @@
 
 ### Fixed
 
+* The server didn't escape the text of a `<style>` or a `<script>` in an `<svg>`, where the browser
+  reads it as any other text: `&copy` in it became `©`, and a tag, f. ex. in a comment, an element.
 * vertigo-cli: `just` alone in a project made from the fullstack template removed everything built.
   It lists the recipes, each with a description now. [#595]
 * vertigo-cli: `vertigo new my_app/`, with the slash a shell adds when it completes a directory's

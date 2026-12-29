@@ -23,12 +23,17 @@ pub fn convert_to_string(root: HtmlNode, pretty: bool) -> String {
         false => Format::none(),
     };
 
-    html_node_to_string(&mut result, root_ident, root);
+    html_node_to_string(&mut result, root_ident, Namespace::Html, root);
 
     result.concat()
 }
 
-fn html_node_to_string(result: &mut Vec<String>, ident: Format, node: HtmlNode) {
+fn html_node_to_string(
+    result: &mut Vec<String>,
+    ident: Format,
+    namespace: Namespace,
+    node: HtmlNode,
+) {
     let mut ident_str = ident.get();
 
     match node {
@@ -77,8 +82,9 @@ fn html_node_to_string(result: &mut Vec<String>, ident: Format, node: HtmlNode) 
                     result.push(line.concat());
 
                     // render child
+                    let inner_namespace = namespace.inside(&element.name);
                     for child in children {
-                        html_node_to_string(result, inner_ident, child);
+                        html_node_to_string(result, inner_ident, inner_namespace, child);
                     }
 
                     // If preformatted then do not ident the close tag
@@ -92,12 +98,15 @@ fn html_node_to_string(result: &mut Vec<String>, ident: Format, node: HtmlNode) 
                 }
                 ChildMode::Text(text) => {
                     let line_break = line_break_for_parser(&element.name, &text);
-                    let escaped_text =
-                        if ["script", "style"].contains(&element.name.to_lowercase().as_str()) {
-                            Cow::from(text)
-                        } else {
-                            encode_safe(&text)
-                        };
+                    // In HTML, the parser takes the text of these two as it is. In SVG and
+                    // MathML it reads it as any other, `&lt;` as `<`
+                    let is_raw = namespace == Namespace::Html
+                        && is_one_of(&element.name, &["script", "style"]);
+                    let escaped_text = if is_raw {
+                        Cow::from(text)
+                    } else {
+                        encode_safe(&text)
+                    };
 
                     let line = [
                         //open tag - no line break for formatting: it would become part of
@@ -137,12 +146,15 @@ fn is_self_closing(element: &HtmlElement) -> bool {
     SELF_CLOSING_TAGS.contains(&element.name.as_str())
 }
 
+/// To the parser, the name of an element is the same in any letter case.
+fn is_one_of(name: &str, tags: &[&str]) -> bool {
+    tags.iter().any(|tag| name.eq_ignore_ascii_case(tag))
+}
+
 /// The parser drops a line break right after the open tag of `<pre>`, `<textarea>` and
 /// `<listing>` - content starting with one needs another in front, or loses it.
 fn line_break_for_parser(name: &str, content: &str) -> &'static str {
-    let drops_it = ["pre", "textarea", "listing"]
-        .iter()
-        .any(|tag| name.eq_ignore_ascii_case(tag));
+    let drops_it = is_one_of(name, &["pre", "textarea", "listing"]);
 
     if drops_it && content.starts_with('\n') {
         "\n"
@@ -226,6 +238,28 @@ fn last_text_add(last_text: &mut Option<Vec<String>>, text: String) {
 fn last_text_get(last_text: &mut Option<Vec<String>>) -> Option<String> {
     let prev = std::mem::take(last_text);
     prev.map(|inner| inner.concat())
+}
+
+/// What the parser takes the content of an element for, which tells how it reads the text there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Namespace {
+    Html,
+    Svg,
+    MathMl,
+}
+
+impl Namespace {
+    /// The one inside `element`, when `element` itself is in this one.
+    fn inside(self, element: &str) -> Self {
+        match self {
+            Self::Html if is_one_of(element, &["svg"]) => Self::Svg,
+            Self::Html if is_one_of(element, &["math"]) => Self::MathMl,
+            // The elements of SVG and MathML that have HTML in them
+            Self::Svg if is_one_of(element, &["foreignObject", "desc", "title"]) => Self::Html,
+            Self::MathMl if is_one_of(element, &["mi", "mo", "mn", "ms", "mtext"]) => Self::Html,
+            same => same,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -428,6 +462,55 @@ mod tests {
             convert_to_string(div, false),
             "<!DOCTYPE html><div><textarea>\n\nsecond line</textarea><pre>\n\nfn <b>main</b></pre><div>\nkept</div></div>"
         );
+    }
+
+    #[test]
+    fn html_style_and_script_are_escaped_where_the_parser_unescapes_them() {
+        let text = "a > b { background: url(/?a=1&copy=2) } /* <b> */";
+        let escaped =
+            "a &gt; b { background: url(&#x2F;?a=1&amp;copy=2) } &#x2F;* &lt;b&gt; *&#x2F;";
+
+        // The elements around it, and how its text is written there
+        let cases: [(&[&str], &str); 13] = [
+            (&["div"], text),
+            (&["svg"], escaped),
+            (&["SVG", "g"], escaped),
+            (&["svg", "foreignObject"], text),
+            (&["svg", "foreignobject", "div"], text),
+            (&["svg", "foreignObject", "svg"], escaped),
+            (&["svg", "title"], text),
+            (&["svg", "desc"], text),
+            (&["math"], escaped),
+            (&["math", "mtext"], text),
+            (&["math", "mi", "svg", "a"], escaped),
+            // An `<svg>` in a `<math>` is of MathML too
+            (&["math", "svg", "foreignObject"], escaped),
+            (&["foreignObject", "mi"], text),
+        ];
+
+        for (parents, expected) in cases {
+            for name in ["style", "script", "STYLE"] {
+                let element = HtmlElement::new(name).child(HtmlNode::Text(text.into()));
+                let root = parents.iter().rev().fold(element, |child, parent| {
+                    HtmlElement::new(*parent).child(child.into())
+                });
+                // What comes after them is in HTML again
+                let after = HtmlElement::new(name).child(HtmlNode::Text(text.into()));
+                let body = HtmlElement::new("body")
+                    .child(root.into())
+                    .child(after.into());
+
+                let html = convert_to_string(body.into(), false);
+
+                let written: Vec<&str> = html
+                    .split(&format!("<{name}>"))
+                    .skip(1)
+                    .filter_map(|rest| rest.split_once(&format!("</{name}>")))
+                    .map(|(written, _)| written)
+                    .collect();
+                assert_eq!(written, [expected, text], "<{name}> in {parents:?}");
+            }
+        }
     }
 
     #[test]
