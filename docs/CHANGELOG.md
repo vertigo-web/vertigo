@@ -20,6 +20,11 @@
   It lists the recipes, each with a description now. [#595]
 * vertigo-cli: `vertigo new my_app/`, with the slash a shell adds when it completes a directory's
   name, named the package `my_app/`, which cargo refuses.
+* In the browser, `<a>`, `<title>`, `<style>` and `<script>` in an `<svg>` became the ones of HTML,
+  so f. ex. a link there wasn't shown, even one the server had sent. An element now belongs to SVG
+  when its parent does, as in the server's page, and needs no `svg:` before its name. [#539]
+* MathML became plain text in the browser, even a formula the server had sent.
+* A click on an `<svg:a>` created in the browser loaded the page anew.
 
 [#595]: https://github.com/vertigo-web/vertigo/issues/595
 

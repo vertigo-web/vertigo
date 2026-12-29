@@ -134,7 +134,7 @@ impl Route {
             Self::WsCollection => {
                 "WsCollection - a collection the server pushes, re-queried as you filter it."
             }
-            Self::Svg => "Namespaced elements, and the workaround for tags that clash with HTML.",
+            Self::Svg => "Links and titles in an SVG, a formula in MathML, and where a click was.",
             Self::Paint => {
                 "Canvases drawn from a Computed<Drawing>, with pointer events for the brush."
             }

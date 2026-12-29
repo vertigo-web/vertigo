@@ -35,9 +35,12 @@ export const Tag = {
 
 
 export class CommandCursor {
-    private at: number = 0;
+    constructor(private readonly bytes: Uint8Array, private at: number = 0) {}
 
-    constructor(private readonly bytes: Uint8Array) {}
+    // Another cursor at the same place, to read ahead with.
+    public copy(): CommandCursor {
+        return new CommandCursor(this.bytes, this.at);
+    }
 
     public isEmpty(): boolean {
         return this.at >= this.bytes.length;
@@ -82,17 +85,22 @@ export class CommandCursor {
 
     // Bytes with their length in front, as a view into the batch: good only while the batch is.
     public bytesView(): Uint8Array {
-        const length = this.varint();
-        const end = this.at + length;
+        const start = this.skipBytes();
+        // `subarray`, not `slice`: whoever keeps them copies them.
+        return this.bytes.subarray(start, this.at);
+    }
 
-        if (end > this.bytes.length) {
+    // Moves past bytes with their length in front, or a string. Returns where they start.
+    public skipBytes(): number {
+        const length = this.varint();
+        const start = this.at;
+
+        if (start + length > this.bytes.length) {
             throw new Error("dom command: bytes run past the end of the buffer");
         }
 
-        // `subarray`, not `slice`: whoever keeps them copies them.
-        const bytes = this.bytes.subarray(this.at, end);
-        this.at = end;
-        return bytes;
+        this.at = start + length;
+        return start;
     }
 
     public name(names: Array<string>): string {
@@ -124,17 +132,26 @@ export const readNames = (cursor: CommandCursor): Array<string> => {
     return names;
 };
 
-// How one field is read off the stream.
-type FieldReader = (cursor: CommandCursor, names: Array<string>) => number | string | Uint8Array | null;
+// How one field is read off the stream, and how it's passed over unread.
+type Field = {
+    read: (cursor: CommandCursor, names: Array<string>) => number | string | Uint8Array | null,
+    skip: (cursor: CommandCursor) => void,
+};
 
-const readVarint: FieldReader = (cursor) => cursor.varint();
-const readString: FieldReader = (cursor) => cursor.string();
-const readName: FieldReader = (cursor, names) => cursor.name(names);
-const readOptionalId: FieldReader = (cursor) => cursor.optionalId();
-const readSelector: FieldReader = (cursor) => cursor.byte() === 0 ? null : cursor.string();
-const readBytes: FieldReader = (cursor) => cursor.bytesView().slice();
+const skipVarint = (cursor: CommandCursor) => cursor.varint();
+const skipBytes = (cursor: CommandCursor) => cursor.skipBytes();
 
-type Spec = readonly [string, ReadonlyArray<readonly [string, FieldReader]>];
+const VARINT: Field = { read: (cursor) => cursor.varint(), skip: skipVarint };
+const STRING: Field = { read: (cursor) => cursor.string(), skip: skipBytes };
+const NAME: Field = { read: (cursor, names) => cursor.name(names), skip: skipVarint };
+const OPTIONAL_ID: Field = { read: (cursor) => cursor.optionalId(), skip: skipVarint };
+const SELECTOR: Field = {
+    read: (cursor) => cursor.byte() === 0 ? null : cursor.string(),
+    skip: (cursor) => cursor.byte() === 0 ? null : cursor.skipBytes(),
+};
+const BYTES: Field = { read: (cursor) => cursor.bytesView().slice(), skip: skipBytes };
+
+type Spec = readonly [string, ReadonlyArray<readonly [string, Field]>];
 
 // The variant key and ordered fields for each tag.
 //
@@ -142,25 +159,42 @@ type Spec = readonly [string, ReadonlyArray<readonly [string, FieldReader]>];
 // order the keys are written in. `dom_wire.test.ts` compares decoded commands with
 // `JSON.stringify`, which is key-order sensitive, so a reordering here fails there.
 //
-// Only the object-form builder below reads this. The hot applier in `dom.ts` keeps its own
-// switch over the same tags and never allocates a command object.
+// Only `skipFields` and the object-form builder below read this. The hot applier in `dom.ts`
+// keeps its own switch over the same tags and never allocates a command object.
 const SPEC: Record<number, Spec> = {
-    [Tag.CreateNode]: ['CreateNode', [['id', readVarint], ['name', readName]]],
-    [Tag.CreateText]: ['CreateText', [['id', readVarint], ['value', readString]]],
-    [Tag.UpdateText]: ['UpdateText', [['id', readVarint], ['value', readString]]],
-    [Tag.SetAttr]: ['SetAttr', [['id', readVarint], ['name', readName], ['value', readString]]],
-    [Tag.RemoveAttr]: ['RemoveAttr', [['id', readVarint], ['name', readName]]],
-    [Tag.RemoveNode]: ['RemoveNode', [['id', readVarint]]],
-    [Tag.RemoveText]: ['RemoveText', [['id', readVarint]]],
-    [Tag.InsertBefore]: ['InsertBefore', [['parent', readVarint], ['child', readVarint], ['ref_id', readOptionalId]]],
-    [Tag.InsertCss]: ['InsertCss', [['selector', readSelector], ['value', readString]]],
-    [Tag.CreateComment]: ['CreateComment', [['id', readVarint], ['value', readString]]],
-    [Tag.RemoveComment]: ['RemoveComment', [['id', readVarint]]],
-    [Tag.CallbackAdd]: ['CallbackAdd', [['id', readVarint], ['event_name', readString], ['callback_id', readVarint]]],
-    [Tag.CallbackRemove]: ['CallbackRemove', [['id', readVarint], ['event_name', readString], ['callback_id', readVarint]]],
-    [Tag.CanvasDraw]: ['CanvasDraw', [['id', readVarint], ['drawing', readBytes]]],
-    [Tag.WebGl]: ['WebGl', [['id', readVarint], ['commands', readBytes]]],
-    [Tag.WebGpu]: ['WebGpu', [['id', readVarint], ['commands', readBytes]]],
+    [Tag.CreateNode]: ['CreateNode', [['id', VARINT], ['name', NAME]]],
+    [Tag.CreateText]: ['CreateText', [['id', VARINT], ['value', STRING]]],
+    [Tag.UpdateText]: ['UpdateText', [['id', VARINT], ['value', STRING]]],
+    [Tag.SetAttr]: ['SetAttr', [['id', VARINT], ['name', NAME], ['value', STRING]]],
+    [Tag.RemoveAttr]: ['RemoveAttr', [['id', VARINT], ['name', NAME]]],
+    [Tag.RemoveNode]: ['RemoveNode', [['id', VARINT]]],
+    [Tag.RemoveText]: ['RemoveText', [['id', VARINT]]],
+    [Tag.InsertBefore]: ['InsertBefore', [['parent', VARINT], ['child', VARINT], ['ref_id', OPTIONAL_ID]]],
+    [Tag.InsertCss]: ['InsertCss', [['selector', SELECTOR], ['value', STRING]]],
+    [Tag.CreateComment]: ['CreateComment', [['id', VARINT], ['value', STRING]]],
+    [Tag.RemoveComment]: ['RemoveComment', [['id', VARINT]]],
+    [Tag.CallbackAdd]: ['CallbackAdd', [['id', VARINT], ['event_name', STRING], ['callback_id', VARINT]]],
+    [Tag.CallbackRemove]: ['CallbackRemove', [['id', VARINT], ['event_name', STRING], ['callback_id', VARINT]]],
+    [Tag.CanvasDraw]: ['CanvasDraw', [['id', VARINT], ['drawing', BYTES]]],
+    [Tag.WebGl]: ['WebGl', [['id', VARINT], ['commands', BYTES]]],
+    [Tag.WebGpu]: ['WebGpu', [['id', VARINT], ['commands', BYTES]]],
+};
+
+const specOf = (tag: number): Spec => {
+    const spec = SPEC[tag];
+
+    if (spec === undefined) {
+        throw new Error(`dom command: unknown tag ${tag}`);
+    }
+
+    return spec;
+};
+
+// Moves past the fields of a command, for a reader that looks for a few commands only.
+export const skipFields = (cursor: CommandCursor, tag: number) => {
+    for (const [, field] of specOf(tag)[1]) {
+        field.skip(cursor);
+    }
 };
 
 // Object form of the stream, for hydration - which runs on the first flush only and wants to
@@ -171,18 +205,11 @@ export const decodeCommands = (bytes: Uint8Array): Array<CommandType> => {
     const commands: Array<CommandType> = [];
 
     while (!cursor.isEmpty()) {
-        const tag = cursor.byte();
-        const spec = SPEC[tag];
-
-        if (spec === undefined) {
-            throw new Error(`dom command: unknown tag ${tag}`);
-        }
-
-        const [key, fields] = spec;
+        const [key, fields] = specOf(cursor.byte());
         const body: Record<string, unknown> = {};
 
-        for (const [name, read] of fields) {
-            body[name] = read(cursor, names);
+        for (const [name, field] of fields) {
+            body[name] = field.read(cursor, names);
         }
 
         // The fields `SPEC` reads for `key` are the ones its command has, which the types can't follow.

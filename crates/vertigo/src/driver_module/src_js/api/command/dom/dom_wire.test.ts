@@ -5,8 +5,9 @@
 // round-trips against itself, which only proves each is self-consistent; this is what stops
 // the two agreeing on different formats. Change the format and one of these two tests fails.
 
-import { decodeCommands } from "./dom_wire";
+import { CommandCursor, Tag, decodeCommands, readNames, skipFields } from "./dom_wire";
 import { CommandType } from "./dom";
+import { encodeCommands } from "../../../testing/encode_commands";
 
 const assert = (condition: boolean, message: string) => {
     if (condition) {
@@ -89,18 +90,52 @@ assert(noRef.InsertBefore.ref_id === null, "InsertBefore with no reference node 
 const noSelector = decoded[9] as { InsertCss: { selector: string | null } };
 assert(noSelector.InsertCss.selector === null, "InsertCss with no selector is null");
 
+assert(encodeCommands(EXPECTED).toString() === FIXTURE.toString(),
+    "the encoder of the tests writes the same bytes as the one in Rust");
+
+console.log("\n--- Test dom wire: passing over commands ---");
+
+const cursor = new CommandCursor(FIXTURE);
+readNames(cursor);
+const start = cursor.where();
+
+// Field by field, a command passed over leaves the cursor at the tag of the next one
+const ahead = cursor.copy();
+const passed: Array<string> = [];
+while (!ahead.isEmpty()) {
+    const tag = ahead.byte();
+    passed.push(Object.entries(Tag).find(([, value]) => value === tag)?.[0] ?? `unknown tag ${tag}`);
+    skipFields(ahead, tag);
+}
+
+const keys = EXPECTED.map((command) => Object.keys(command)[0]);
+assert(passed.join() === keys.join(), `every command is passed over: ${passed.join()}`);
+assert(new Set(passed).size === Object.keys(Tag).length, "the fixture has a command of every kind");
+assert(cursor.where() === start, "a cursor stays where it is while its copy reads ahead");
+
 console.log("\n--- Test dom wire: malformed input ---");
 
-const throws = (bytes: Array<number>, message: string) => {
+const throws = (read: (bytes: Uint8Array) => void, bytes: Array<number>, message: string) => {
+    let thrown = false;
     try {
-        decodeCommands(new Uint8Array(bytes));
-        assert(false, message);
+        read(new Uint8Array(bytes));
     } catch {
-        assert(true, message);
+        thrown = true;
     }
+    assert(thrown, message);
 };
 
-throws([0, 200], "unknown tag is rejected");
-throws([0, 2, 4, 9], "string longer than the buffer is rejected");
-throws([0, 1, 4, 0], "name index with an empty dictionary is rejected");
-throws([0, 1], "buffer ending mid-command is rejected");
+const passOver = (bytes: Uint8Array) => {
+    const cursor = new CommandCursor(bytes);
+    readNames(cursor);
+    skipFields(cursor, cursor.byte());
+};
+
+throws(decodeCommands, [0, 200], "unknown tag is rejected");
+throws(decodeCommands, [0, 2, 4, 9], "string longer than the buffer is rejected");
+throws(decodeCommands, [0, 1, 4, 0], "name index with an empty dictionary is rejected");
+throws(decodeCommands, [0, 1], "buffer ending mid-command is rejected");
+
+throws(passOver, [0, 200], "unknown tag isn't passed over");
+throws(passOver, [0, 2, 4, 9], "string longer than the buffer isn't passed over");
+throws(passOver, [0, 1], "buffer ending mid-command isn't passed over");

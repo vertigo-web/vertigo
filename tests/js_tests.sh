@@ -70,8 +70,9 @@ echo "OK: wasm_run.js is ${SIZE} B, within the ${BUDGET} B budget"
 # (`RequestBuilder::idle_timeout`), to 47.5 KB. Passing on the messages of the page holding the
 # app in a frame (`hook_parent_message`), and the ones that came before the app started in the
 # order they came, to 47.9 KB. Moving a node without taking it off the page (`moveBefore`), and
-# having Chrome number the rows of an `<ol>` anew after that, to 48.1 KB.
-RUNTIME_BUDGET=48150
+# having Chrome number the rows of an `<ol>` anew after that, to 48.1 KB. Creating an element in
+# the namespace of its parent (`namespaces.ts`), in place of a list of the tags of SVG, to 48.9 KB.
+RUNTIME_BUDGET=48920
 
 # Each other chunk, which an app downloads once it needs what the chunk does. The biggest is the
 # one of WebGL and WebGPU together (`gpu.ts`), which share the code sizing canvases. WebGPU's

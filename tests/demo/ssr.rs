@@ -83,7 +83,8 @@ pub async fn hydration_is_complete(ctx: &Ctx) -> Result<()> {
 
     // `/svg` is in here deliberately: SVG elements keep their own casing in `tagName`, so
     // matching them against an uppercased name never succeeded and the whole subtree was
-    // deleted and rebuilt.
+    // deleted and rebuilt. Links and titles in it still were with a list of SVG's own tags,
+    // as HTML has elements of these names too.
     //
     // So is `/lazy-list`: its list is fetched, and a browser that doesn't start with the list the
     // server fetched renders "Loading…" where the server rendered the rows. That text finds a

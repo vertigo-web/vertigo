@@ -2,7 +2,7 @@ import { AppLocation } from "../../location/AppLocation";
 import { CommandType } from "./dom";
 import { injects } from "./injects";
 import { MapNodes } from "./map_nodes";
-import { expectedTagName } from "./tags";
+import { localName } from "./namespaces";
 
 interface VirtualNode {
     id: number;
@@ -258,8 +258,10 @@ class HydrationEngine {
 
     private checkElementMatch(candidate: Node, childVNode: VirtualNode) {
         let isMatch = false;
-        const wanted = childVNode.name === undefined ? undefined : expectedTagName(childVNode.name);
-        if (isElement(candidate) && candidate.tagName === wanted) {
+        // In any case, as `tagName` is in capitals for HTML and as written for SVG and MathML. The
+        // namespace needs no look: the parser took it from the parent too, see `namespaces.ts`.
+        const wanted = localName(childVNode.name ?? '').toLowerCase();
+        if (isElement(candidate) && candidate.tagName.toLowerCase() === wanted) {
             isMatch = true;
 
             const element = candidate;
