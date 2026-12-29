@@ -1,8 +1,90 @@
-#[derive(Eq, PartialEq, Debug)]
-enum RowSideState {
-    Left,
-    Right,
-    BracketsOpened(u16),
+/// Finds the first `wanted` outside of brackets, and tells whether everything before it, or in the
+/// whole text if there is none, has its pair: brackets, quotes and comments.
+///
+/// It reads the text as a browser does, so it passes over the marks that mean nothing: those in
+/// strings, in comments and in the address of an `url(...)` without quotes, and escaped ones.
+fn find_mark(css: &str, wanted: u8) -> (Option<usize>, bool) {
+    // All marks are ASCII, and no byte of a longer character is
+    let css = css.as_bytes();
+    // What closes the brackets opened so far
+    let mut closing = Vec::new();
+    let mut unpaired = false;
+    let mut name_start = 0;
+    let mut next = 0;
+
+    while let Some(&byte) = css.get(next) {
+        let index = next;
+        next += 1;
+        let after = &css[next..];
+
+        if byte == wanted && closing.is_empty() {
+            return (Some(index), !unpaired);
+        }
+
+        match byte {
+            // Of a name, as an escaped character is
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'#' | b'@' | 0x80.. => {
+                continue;
+            }
+            b'\\' => {
+                unpaired |= after.is_empty();
+                next += 1;
+                continue;
+            }
+            b'"' | b'\'' => match find_unescaped(after, byte, b"\n\r\x0C") {
+                Some(end) => next += end + 1,
+                // An apostrophe, most likely, so what follows it still counts
+                None => unpaired = true,
+            },
+            b'/' if after.starts_with(b"*") => {
+                match after[1..].windows(2).position(|pair| pair == b"*/") {
+                    Some(end) => next += end + 3,
+                    None => return (None, false),
+                }
+            }
+            b'(' => {
+                closing.push(b')');
+
+                // Without quotes, an address goes on to the closing bracket, whatever is in it
+                if css[name_start..index].eq_ignore_ascii_case(b"url")
+                    && !matches!(after.trim_ascii_start(), [b'"' | b'\'', ..])
+                {
+                    next += find_unescaped(after, b')', b"").unwrap_or(after.len());
+                }
+            }
+            b'[' => closing.push(b']'),
+            b'{' => closing.push(b'}'),
+            b')' | b']' | b'}' => {
+                if closing.last() == Some(&byte) {
+                    closing.pop();
+                } else {
+                    unpaired = true;
+                }
+            }
+            _ => {}
+        }
+
+        name_start = next;
+    }
+
+    (None, closing.is_empty() && !unpaired)
+}
+
+/// Offset of the first `wanted` that isn't escaped, unless one of `stops` comes before it
+fn find_unescaped(css: &[u8], wanted: u8, stops: &[u8]) -> Option<usize> {
+    let mut bytes = css.iter().enumerate();
+
+    while let Some((index, byte)) = bytes.next() {
+        if *byte == b'\\' {
+            bytes.next();
+        } else if *byte == wanted {
+            return Some(index);
+        } else if stops.contains(byte) {
+            return None;
+        }
+    }
+
+    None
 }
 
 // Splits rules into Vec
@@ -13,75 +95,31 @@ enum RowSideState {
 //
 // "rule { subrule1 { sub-subrule1; sub-subrule2 } }" -> ["rule { subrule1 { sub-subrule1; sub-subrule2 } }"]
 //
+// A rule with a bracket, a quote or a comment that has no pair is left out. All rules of a page are
+// in one stylesheet, so an opening one would take the rules after it along, and a closing one would
+// end the block of its class, with the rest of a value outside:
+//
+// "color: red } body { display: none }; width: 1px" -> ["width: 1px"]
+//
 pub fn css_split_rows(css: &str) -> Vec<&str> {
-    let mut out: Vec<&str> = Vec::new();
+    let mut rows = Vec::new();
+    let mut rest = css;
 
-    let mut row_side = RowSideState::Left;
-    let mut start = 0;
-    // Quote opening a string, inside which special characters mean nothing
-    let mut quote: Option<char> = None;
-    // Semicolons inside parentheses don't end the row, f. ex. in `url(data:image/png;base64,...)`
-    let mut parentheses: u16 = 0;
+    while !rest.is_empty() {
+        let (end, complete) = find_mark(rest, b';');
+        let (row, after) = rest.split_at(end.unwrap_or(rest.len()));
+        let row = row.trim();
 
-    for (index, char) in css.char_indices() {
-        if let Some(opening) = quote {
-            if char == opening {
-                quote = None;
-            }
-            continue;
+        if !complete {
+            log::error!("CSS left out, a bracket, quote or comment in it has no pair: {row}");
+        } else if !row.is_empty() {
+            rows.push(row);
         }
 
-        match char {
-            '"' | '\'' => {
-                quote = Some(char);
-                continue;
-            }
-            '(' => parentheses += 1,
-            ')' => parentheses = parentheses.saturating_sub(1),
-            _ => {}
-        }
-
-        if char == '{' {
-            if let RowSideState::BracketsOpened(counter) = &mut row_side {
-                *counter += 1;
-            } else {
-                // Also on the left side, as an at-rule like `@media print` has no colon before the block
-                row_side = RowSideState::BracketsOpened(1);
-            }
-        }
-
-        if char == '}' {
-            let should_close = if let RowSideState::BracketsOpened(counter) = &mut row_side {
-                if *counter > 1 {
-                    *counter -= 1;
-                    false
-                } else {
-                    true
-                }
-            } else {
-                log::info!("css input: {css}");
-                panic!("unsupported use case at closing bracket");
-            };
-
-            if should_close {
-                row_side = RowSideState::Right;
-            }
-        }
-
-        if (char == ':' || char == '.') && row_side == RowSideState::Left {
-            row_side = RowSideState::Right;
-        }
-
-        if char == ';' && row_side == RowSideState::Right && parentheses == 0 {
-            out.push(css[start..index].trim());
-            start = index + 1;
-            row_side = RowSideState::Left;
-        }
+        rest = after.strip_prefix(';').unwrap_or_default();
     }
 
-    out.push(css[start..css.len()].trim());
-
-    out.into_iter().filter(|item| item.trim() != "").collect()
+    rows
 }
 
 // Splits selector list by commas, which are not inside parentheses, brackets or strings
@@ -90,32 +128,14 @@ pub fn css_split_rows(css: &str) -> Vec<&str> {
 //
 pub fn split_selector_list(selector: &str) -> Vec<&str> {
     let mut out: Vec<&str> = Vec::new();
+    let mut rest = selector;
 
-    let mut start = 0;
-    let mut depth: u16 = 0;
-    let mut quote: Option<char> = None;
-
-    for (index, char) in selector.char_indices() {
-        if let Some(opening) = quote {
-            if char == opening {
-                quote = None;
-            }
-            continue;
-        }
-
-        match char {
-            '"' | '\'' => quote = Some(char),
-            '(' | '[' => depth += 1,
-            ')' | ']' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                out.push(selector[start..index].trim());
-                start = index + 1;
-            }
-            _ => {}
-        }
+    while let (Some(end), _) = find_mark(rest, b',') {
+        out.push(rest[..end].trim());
+        rest = &rest[end + 1..];
     }
 
-    out.push(selector[start..].trim());
+    out.push(rest.trim());
 
     out
 }
@@ -134,19 +154,19 @@ pub fn css_row_split_to_pair(row: &str) -> Option<(&str, String)> {
     Some((key, attr))
 }
 
-// Splits a line at its first opening and its last closing bracket
+// Splits a line at its first opening bracket and the one closing it
 //
 // ":hover { color: red; } x" -> (":hover", "color: red;", "x")
 //
 pub fn find_brackets(line: &str) -> Option<(&str, &str, &str)> {
-    // Offsets in bytes, as the line is cut by them: a character outside ASCII takes more than one,
-    // f. ex. in `::after { content: '✓'; }`
-    let start = line.find('{')?;
-    let end = line.rfind('}')?;
+    let (Some(start), true) = find_mark(line, b'{') else {
+        return None;
+    };
+    let (start_word, block) = (&line[..start], &line[start + 1..]);
 
-    let start_word = &line[0..start];
-    let central_word = &line[start + 1..end];
-    let end_word = &line[end + 1..];
+    let end = find_mark(block, b'}').0?;
+    let (central_word, end_word) = (&block[..end], &block[end + 1..]);
+
     Some((start_word.trim(), central_word.trim(), end_word.trim()))
 }
 
@@ -383,6 +403,25 @@ mod tests {
             find_brackets(css),
             Some(("@media screen", "color: white", ""))
         );
+    }
+
+    #[test]
+    fn test_find_brackets_takes_the_one_closing_the_first() {
+        assert_eq!(
+            find_brackets(":hover { color: red; } :focus { color: blue; }"),
+            Some((":hover", "color: red;", ":focus { color: blue; }"))
+        );
+        assert_eq!(
+            find_brackets("@media print { :hover { color: red; }; }"),
+            Some(("@media print", ":hover { color: red; };", ""))
+        );
+        assert_eq!(
+            find_brackets("::after { content: '}'; }"),
+            Some(("::after", "content: '}';", ""))
+        );
+
+        assert_eq!(find_brackets("} x {"), None);
+        assert_eq!(find_brackets(":hover { color: red;"), None);
     }
 
     #[test]

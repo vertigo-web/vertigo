@@ -647,6 +647,10 @@ pub use vertigo_macro::dom_debug;
 /// };
 /// ```
 ///
+/// A value goes in as it is. If a bracket, a quote or a comment in it has no pair, its declaration
+/// is left out, and the log has an error. Any other CSS gets through, also one that styles the rest
+/// of the page, so check a value that comes from a visitor.
+///
 /// See [tooltip demo](https://github.com/vertigo-web/vertigo/blob/master/demo/app/src/app/styling/tooltip.rs) for more complex example.
 pub use vertigo_macro::css;
 

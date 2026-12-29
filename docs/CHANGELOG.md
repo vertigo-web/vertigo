@@ -21,6 +21,13 @@
 * **Security:** in the server's page, a `</style>` in a value in `css!`, or in the text of a
   `<style>`, ended the element. What followed it became a part of the page, so a visitor's value
   could add a script. The same went for a `</script>` in the text of a `<script>`, f. ex. in JSON.
+* A value in `css!` with a bracket, a quote or a comment that has no pair harmed more than its own
+  element. After one like `red }` the app panicked, so the server answered 500, and one like
+  `rgb(1, 2` took all the styles after it on the page along. Its declaration is left out now, or the
+  rest of its `css!` if it leaves something open, and the log has an error.
+* A block right after another one in a value in `css!` or in `Css::str`, with no semicolon between
+  them, f. ex. `:hover { ... } :focus { ... }`, was applied to the whole page. It is left out now,
+  and the log has an error.
 * The server didn't escape the text of a `<style>` or a `<script>` in an `<svg>`, where the browser
   reads it as any other text: `&copy` in it became `©`, and a tag, f. ex. in a comment, an element.
 * vertigo-cli: `just` alone in a project made from the fullstack template removed everything built.
