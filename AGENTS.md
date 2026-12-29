@@ -44,8 +44,8 @@ vertigo? Read [crates/vertigo/docs/agents.md](crates/vertigo/docs/agents.md) ins
 
 - `just ci` - what CI runs: clippy on `wasm32-unknown-unknown` and on the host, all tests,
   rustdoc of the published crates with warnings denied (a broken doc link fails),
-  `cargo fmt --check`, version and license checks, JS tests, the `vertigo new` template check.
-  Run it before calling a change done.
+  `cargo fmt --check`, version and license checks, JS tests, the `vertigo new` template check,
+  a check of two builds at the same time. Run it before calling a change done.
 - `just unit-tests` - `cargo test --all-features`
 - `just e2e-tests` - the `basic` and `demo` suites in Chrome. The harness starts chromedriver.
   Add `--headed` to watch.

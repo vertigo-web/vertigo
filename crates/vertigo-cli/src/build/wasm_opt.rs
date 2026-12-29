@@ -37,15 +37,17 @@ const WASM_FEATURES: &[&str] = &[
 /// still shows up, and `-Os` is the one that wins it.
 const OPT_LEVEL: &str = "-Os";
 
+/// Optimizes the wasm in place.
+///
 /// `log_brotli` - log the size the wasm would have precompressed, when the build doesn't save it
 /// precompressed anyway.
-pub fn run_wasm_opt(from: &WasmPath, to: &WasmPath, log_brotli: bool) -> bool {
-    let from_str = from.as_string();
-    let to_str = to.as_string();
+pub fn run_wasm_opt(path: &WasmPath, log_brotli: bool) -> bool {
+    let path = path.as_string();
+    let in_size = size(&path);
 
     let mut wasm_opt_command = Command::new("wasm-opt");
     wasm_opt_command.args(supported_features());
-    wasm_opt_command.args([OPT_LEVEL, "--strip-debug", "-o", &to_str, &from_str]);
+    wasm_opt_command.args([OPT_LEVEL, "--strip-debug", "-o", &path, &path]);
 
     log::info!("Running: {wasm_opt_command:?}");
 
@@ -53,12 +55,11 @@ pub fn run_wasm_opt(from: &WasmPath, to: &WasmPath, log_brotli: bool) -> bool {
 
     match wasm_opt_status {
         Ok(status) if status.success() => {
-            let in_size = size(&from_str);
-            let out_size = size(&to_str);
+            let out_size = size(&path);
             let percent = format_percent(out_size, in_size);
             log::info!("WASM optimized: {in_size}K -> {out_size}K ({percent}%)");
             if log_brotli {
-                log_precompressed_size(&to_str, in_size);
+                log_precompressed_size(&path, in_size);
             }
             true
         }

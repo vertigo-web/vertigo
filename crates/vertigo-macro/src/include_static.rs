@@ -2,7 +2,7 @@ use proc_macro::{Span, TokenStream};
 use quote::quote;
 use std::{error::Error, path::PathBuf};
 
-use crate::{get_target_dir::get_target_wasm_dir_with, utils::track_build_id};
+use crate::{get_target_dir::get_static_path, utils::track_build_id};
 
 use super::wasm_path::WasmPath;
 
@@ -49,9 +49,7 @@ fn bundle_file(mut file_path: PathBuf, file: String) -> Result<String, Box<dyn E
     }
 
     if std::env::var("VERTIGO_BUNDLE").is_ok() {
-        // Intermediate directory
-        let file_name = file_path.file_name()?;
-        let file_static_target = get_target_wasm_dir_with(&["static", "included", &file_name]);
+        let file_static_target = get_static_path(&file_path.file_name()?);
 
         let file_path_content = file_path.read()?;
         let hash = file_static_target.save_with_hash(file_path_content.as_slice())?;

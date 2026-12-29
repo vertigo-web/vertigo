@@ -4,6 +4,7 @@ use quote::{ToTokens, quote};
 use std::cell::Cell;
 use std::error::Error;
 use std::io::Write;
+use std::path::Path;
 use syn::spanned::Spanned;
 use syn::{Expr, Lit, parse2};
 
@@ -17,8 +18,8 @@ thread_local! {
 /// Runs a macro expansion and, if it fed any class to the tailwind bundle, adds
 /// [track_build_id] to its output.
 ///
-/// Also in a library crate, not just in the one with `#[vertigo::main]` - vertigo-cli wipes
-/// the classes before each build, so one taking the library from cache would miss them.
+/// Also in a library crate, not just in the one with `#[vertigo::main]` - each build collects
+/// the classes anew, so one taking the library from cache would miss them.
 /// The flag, not the class itself, as `tw=` classes end up deep inside `dom!`, in places
 /// (like a component's struct literal) that can't take an item.
 pub(crate) fn with_build_tracking(expand: impl FnOnce() -> TokenStream2) -> TokenStream2 {
@@ -58,21 +59,22 @@ pub(crate) fn add_to_tailwind(classes: TokenStream2) -> Result<TokenStream2, Box
         CLASSES_TRACED.set(true);
         // Only collect tailwind classes during build
         if std::env::var("VERTIGO_BUNDLE").is_ok() {
-            let file_path = get_tailwind_classes_file_path()?;
-
-            // Open the file in append mode
-            let mut file = std::fs::OpenOptions::new()
-                .append(true)
-                .create(true) // Create the file if it doesn't exist
-                .open(&file_path)?;
-
-            // Write the input string to the file
-            writeln!(file, "{input_str}")?;
+            append_line(&get_tailwind_classes_file_path()?, input_str)?;
         }
         // Use output in source code
         return Ok(quote! { #input_lit });
     }
     Ok(quote! { #input })
+}
+
+/// Adds a line to a file, in a single write: crates compiled at the same time add to it too, and
+/// a line written in parts gets theirs in between.
+fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
+    std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)?
+        .write_all(format!("{line}\n").as_bytes())
 }
 
 #[cfg(test)]
@@ -110,6 +112,26 @@ mod tests {
         });
 
         assert!(!is_tracked(quote! { my_class })?);
+        Ok(())
+    }
+
+    #[test]
+    fn test_lines_appended_at_once_stay_whole() -> Result<(), Box<dyn Error>> {
+        let path = std::env::temp_dir().join(format!("vertigo-append-line-{}", std::process::id()));
+
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    for _ in 0..200 {
+                        let _ = append_line(&path, "flex p-[11px]");
+                    }
+                });
+            }
+        });
+
+        let text = std::fs::read_to_string(&path)?;
+        std::fs::remove_file(&path)?;
+        assert_eq!(text, "flex p-[11px]\n".repeat(8 * 200));
         Ok(())
     }
 }

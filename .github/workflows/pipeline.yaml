@@ -70,6 +70,9 @@ jobs:
           name: wasm-opt
       - name: vertigo new some_app
         run: tests/check_vertigo_new.sh
+      # Two builds of one workspace at the same time
+      - name: Overlapping builds
+        run: tests/check_overlapping_builds.sh
 
   js-tests:
     name: JS tests
