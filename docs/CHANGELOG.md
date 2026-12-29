@@ -9,6 +9,11 @@
   a repository just cloned, and `vertigo new .` in the current one. It overwrites none of them: if
   one is in the way, it writes nothing and names it. A `.gitignore` gets the lines it lacks. [#595]
 
+### Performance
+
+* vertigo-cli: 3-8% less wasm to download: `wasm-opt` no longer puts a function with a single caller
+  into that caller, which compresses worse.
+
 ### Fixed
 
 * **Security:** in the server's page, a `</style>` in a value in `css!`, or in the text of a
