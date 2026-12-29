@@ -131,7 +131,7 @@ demo-debug-api:
 
 # Demo debug watch
 demo-debug-watch:
-    cargo run --bin vertigo -- watch vertigo-demo --dest-dir=demo_build --wasm-run-source-map --env ws_chat=ws://127.0.0.1:3333/ws --env ws_collection=ws://127.0.0.1:3333/ws-collection
+    cargo run --bin vertigo -- watch vertigo-demo --dest-dir=demo_build --wasm-run-source-map --env ws_chat=ws://127.0.0.1:3333/ws --env ws_collection=ws://127.0.0.1:3333/ws-collection --proxy /api=http://127.0.0.1:3333/api
 
 # Demo watch
 [parallel]

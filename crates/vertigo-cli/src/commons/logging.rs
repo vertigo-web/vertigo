@@ -7,7 +7,7 @@ use crate::Command;
 
 pub(crate) fn setup_logging(command: &Command) {
     let use_local_time = match command {
-        Command::Build(opts) => opts.common.log_local_time.unwrap_or(false),
+        Command::Build { opts, .. } => opts.common.log_local_time.unwrap_or(false),
         Command::New(_) => false,
         Command::Serve(opts) => opts.common.log_local_time.unwrap_or(false),
         Command::Watch(opts) => opts.common.log_local_time.unwrap_or(true),
