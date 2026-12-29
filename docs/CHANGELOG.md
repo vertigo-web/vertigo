@@ -13,6 +13,8 @@
 
 * vertigo-cli: 3-8% less wasm to download: `wasm-opt` no longer puts a function with a single caller
   into that caller, which compresses worse.
+* `dom!`, `include_static!` and enums with `AutoJsJson` generate less code: 2% less wasm to download
+  in the demo, 3.5% in an app with hundreds of elements and variants.
 
 ### Fixed
 
@@ -44,6 +46,11 @@
   5555, so the page didn't reload and a second app couldn't be watched at the same time.
 * vertigo-cli: `vertigo watch --help` listed `--precompress` twice, the second time as the option of
   `vertigo build`, which doesn't work there. Only the server's is left.
+
+### Internals
+
+* `vertigo` requires `vertigo-macro` in exactly its own version, as the code from the macros calls
+  functions of the `vertigo` they came with.
 
 [#539]: https://github.com/vertigo-web/vertigo/issues/539
 [#595]: https://github.com/vertigo-web/vertigo/issues/595

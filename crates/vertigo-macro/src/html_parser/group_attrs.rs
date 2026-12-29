@@ -48,7 +48,12 @@ fn attr_to_group_variant(key: impl AsRef<str>, value: TokenStream2) -> TokenStre
     match key.as_ref() {
         "css" => {
             let debug_class_name = generate_debug_class_name(&value);
-            quote! { vertigo::AttrGroupValue::css(#value, #debug_class_name) }
+            quote! {
+                vertigo::AttrGroupValue::css(
+                    #value,
+                    { #debug_class_name }.map(::std::string::String::from),
+                )
+            }
         }
         "draw" => quote! { vertigo::AttrGroupValue::draw(#value) },
         "hook_key_down" => quote! { vertigo::AttrGroupValue::hook_key_down(#value) },

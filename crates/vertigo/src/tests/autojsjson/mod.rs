@@ -3,6 +3,7 @@ use crate::driver_module::js_value::JsObject;
 use crate::{self as vertigo, JsJson, JsJsonContext};
 use crate::{AutoJsJson, JsJsonDeserialize, JsJsonSerialize};
 
+mod enums;
 mod rename;
 mod skip;
 mod stringify;

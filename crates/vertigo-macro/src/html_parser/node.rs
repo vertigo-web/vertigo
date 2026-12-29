@@ -9,7 +9,16 @@ use super::commons::{
     extract_spread_block, generate_debug_class_name, is_component_name, is_default_block,
     parse_block_of_statements, take_block_or_literal_expr, unwrap_block_if_single,
 };
-use super::component::{convert_child_to_component, convert_to_component};
+use super::component::convert_to_component;
+
+/// The local that `dom!` builds an element in, a statement for each attribute and child.
+///
+/// In place, because a chain of methods that take the element and give it back moves it at each
+/// step, and the moves are more code than the calls. A name with the span of the macro is not in
+/// scope in the code of the app, whatever that calls its own variables.
+fn element_ident() -> Ident {
+    Ident::new("__element", Span::mixed_site())
+}
 
 const HTML_ATTR_FORMAT_ERROR: &str =
     "in html node. Expected key=\"value\", key={value}, key={}, {value} or {..value} attribute.";
@@ -35,6 +44,7 @@ pub(super) fn convert_node(node: &Node, convert_to_dom_node: bool) -> TokenStrea
         return convert_to_component(node);
     }
 
+    let el = element_ident();
     let mut out_attr = Vec::new();
     let mut out_spread_attrs = Vec::new();
     let mut out_child = Vec::new();
@@ -88,9 +98,9 @@ pub(super) fn convert_node(node: &Node, convert_to_dom_node: bool) -> TokenStrea
                                 extract_spread_block(block, |inmost_value| quote! { #inmost_value })
                             {
                                 out_spread_attrs.push(quote! {
-                                    .add_attr_group({
+                                    let #el = #el.add_attr_group({
                                         #new_block
-                                    })
+                                    });
                                 });
                                 continue;
                             }
@@ -111,9 +121,9 @@ pub(super) fn convert_node(node: &Node, convert_to_dom_node: bool) -> TokenStrea
     if !class_values.is_empty() {
         if let [(class_value, is_str_literal)] = class_values.as_slice() {
             out_attr.push(if *is_str_literal {
-                quote! { .attr_static("class", #class_value) }
+                quote! { #el.add_attr_static("class", #class_value); }
             } else {
-                quote! { .attr("class", #class_value) }
+                quote! { #el.add_attr("class", #class_value); }
             });
         } else {
             let mut output = quote! {};
@@ -123,7 +133,7 @@ pub(super) fn convert_node(node: &Node, convert_to_dom_node: bool) -> TokenStrea
                     .append_all(quote! { vertigo::IntoAttrValue::into_attr_value(#class_value), });
             }
             out_attr.push(quote! {
-                .attr("class", vertigo::AttrValue::combine(vec![#output]))
+                #el.add_attr("class", vertigo::AttrValue::combine(vec![#output]));
             });
         }
     }
@@ -134,11 +144,17 @@ pub(super) fn convert_node(node: &Node, convert_to_dom_node: bool) -> TokenStrea
         }
     }
 
-    let dom_element = quote! {
-        vertigo::DomElement::new(#node_name)
-        #(#out_attr)*
-        #(#out_spread_attrs)*
-        #(#out_child)*
+    let dom_element = if out_attr.is_empty() && out_spread_attrs.is_empty() && out_child.is_empty()
+    {
+        quote! { vertigo::DomElement::new(#node_name) }
+    } else {
+        quote! {{
+            let #el = vertigo::DomElement::new(#node_name);
+            #(#out_attr)*
+            #(#out_spread_attrs)*
+            #(#out_child)*
+            #el
+        }}
     };
 
     if convert_to_dom_node {
@@ -208,6 +224,8 @@ fn push_attribute(
         return;
     }
 
+    let el = element_ident();
+
     let method_str = match name.as_str() {
         "draw"
         | "hook_key_down"
@@ -253,7 +271,7 @@ fn push_attribute(
 
         "css" => {
             let class_name = generate_debug_class_name(&value);
-            out_attr.push(quote! { .css_with_class_name(#value, #class_name) });
+            out_attr.push(quote! { #el.add_css(#value, #class_name); });
             return;
         }
 
@@ -261,9 +279,9 @@ fn push_attribute(
             // A literal has a `&'static str` value and a name known here, so it can skip
             // `AttrValue` entirely - see `DomElement::attr_static`.
             out_attr.push(if is_str_literal {
-                quote! { .attr_static(#name, #value) }
+                quote! { #el.add_attr_static(#name, #value); }
             } else {
-                quote! { .attr(#name, #value) }
+                quote! { #el.add_attr(#name, #value); }
             });
             return;
         }
@@ -272,23 +290,25 @@ fn push_attribute(
     let method = Ident::new(method_str, value.span());
 
     out_attr.push(quote! {
-        .#method(#value)
+        let #el = #el.#method(#value);
     });
 }
 
 fn child_to_tokens(child: &Node, out_child: &mut Vec<TokenStream2>) {
+    let el = element_ident();
+
     match child {
         Node::Text(txt) => {
-            out_child.push(quote! { .child(vertigo::DomText::new(#txt)) });
+            out_child.push(quote! { #el.add_child_text(#txt); });
         }
         Node::Element(element) => {
             let tag_name = element.name().to_string();
-            if is_component_name(&tag_name) {
-                out_child.push(convert_child_to_component(child))
+            let node_ready = if is_component_name(&tag_name) {
+                convert_to_component(child)
             } else {
-                let node_ready = convert_node(child, false);
-                out_child.push(quote! { .child(#node_ready) });
-            }
+                convert_node(child, false)
+            };
+            out_child.push(quote! { #el.add_child(#node_ready); });
         }
         Node::Block(block) => {
             if let NodeBlock::ValidBlock(block) = block {
@@ -305,10 +325,10 @@ fn child_to_tokens(child: &Node, out_child: &mut Vec<TokenStream2>) {
                     });
 
                     let new_block = if let Some(new_block) = spread_block {
-                        quote! { .children({ #new_block }) }
+                        quote! { #el.add_children({ #new_block }); }
                     } else {
                         let value = unwrap_block_if_single(block);
-                        quote! { .child(vertigo::EmbedDom::embed(#value)) }
+                        quote! { #el.add_embedded(#value); }
                     };
 
                     out_child.push(new_block)
@@ -377,7 +397,7 @@ mod tests {
         let (out_attr, _) = run_push_attribute_lit("id", quote! { "main" }, true);
         let emitted = without_whitespace(&out_attr[0]);
         assert!(
-            emitted.contains(".attr_static(\"id\",\"main\")"),
+            emitted.contains(".add_attr_static(\"id\",\"main\")"),
             "expected the static path, got: {emitted}"
         );
     }
@@ -415,7 +435,10 @@ mod tests {
             .chars()
             .filter(|c| !c.is_whitespace())
             .collect();
-        assert!(s.contains(".attr("), "Expected .attr call, got: {s}");
+        assert!(
+            s.contains(".add_attr("),
+            "Expected .add_attr call, got: {s}"
+        );
         assert!(s.contains("\"id\""), "Expected attribute name, got: {s}");
         assert!(class_values.is_empty());
     }
@@ -482,14 +505,14 @@ mod tests {
         assert_eq!(out_attr.len(), 1);
         let s = without_whitespace(&out_attr[0]);
         assert!(
-            s.contains(".attr(\"form\",form_id)"),
+            s.contains(".add_attr(\"form\",form_id)"),
             "Expected the form attribute, got: {s}"
         );
 
         let (out_attr, _) = run_push_attribute_lit("form", quote! { "edit" }, true);
         let s = without_whitespace(&out_attr[0]);
         assert!(
-            s.contains(".attr_static(\"form\",\"edit\")"),
+            s.contains(".add_attr_static(\"form\",\"edit\")"),
             "Expected the form attribute, got: {s}"
         );
     }
@@ -507,14 +530,11 @@ mod tests {
 
     #[test]
     fn test_push_attribute_css() {
-        // "css" emits .css_with_class_name and does NOT populate class_values
+        // "css" emits .add_css and does NOT populate class_values
         let (out_attr, class_values) = run_push_attribute("css", quote! { my_css_value });
         assert_eq!(out_attr.len(), 1);
         let s = out_attr[0].to_string();
-        assert!(
-            s.contains("css_with_class_name"),
-            "Expected css_with_class_name, got: {s}"
-        );
+        assert!(s.contains("add_css"), "Expected add_css, got: {s}");
         assert!(class_values.is_empty());
     }
 

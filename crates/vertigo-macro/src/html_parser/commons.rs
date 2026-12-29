@@ -51,6 +51,9 @@ pub(super) fn is_component_name(name: &str) -> bool {
         .unwrap_or_default()
 }
 
+/// An `Option<&'static str>`: the expression in `css={..}`, for the `v-css` attribute. A release
+/// build has it only in tests, and elsewhere a `None` that says its type, since what comes next
+/// may be a conversion from any.
 pub(super) fn generate_debug_class_name(value: &TokenStream2) -> TokenStream2 {
     let debug_class_name = value
         .to_string()
@@ -59,13 +62,13 @@ pub(super) fn generate_debug_class_name(value: &TokenStream2) -> TokenStream2 {
         .collect::<String>();
 
     let debug_info = quote! {
-        Some(#debug_class_name.to_string())
+        Some(#debug_class_name)
     };
 
     if release_build() {
         quote! {{
             #[cfg(test)] { #debug_info }
-            #[cfg(not(test))] { None }
+            #[cfg(not(test))] { ::core::option::Option::<&'static str>::None }
         }}
     } else {
         debug_info

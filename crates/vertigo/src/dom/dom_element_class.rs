@@ -1,7 +1,10 @@
 use std::rc::Rc;
 
 use crate::{
-    Css, DomId, css::get_css_manager, dom::attr_value::AttrText, driver_module::get_driver_dom,
+    Css, DomId,
+    css::get_css_manager,
+    dom::attr_value::AttrText,
+    driver_module::{StaticString, get_driver_dom},
     struct_mut::ValueMut,
 };
 
@@ -18,8 +21,8 @@ struct CssSource {
     resolved: String,
     /// The `v-css` hint. `None` in release builds - the macro only emits one under
     /// `cfg(test)`, which is also the only place it is ever asserted.
-    hint: Option<String>,
-    hint_sent: Option<String>,
+    hint: Option<StaticString>,
+    hint_sent: Option<StaticString>,
 }
 
 /// Merges what the `class` attribute says with what `css` resolves to, and writes the result
@@ -83,7 +86,7 @@ impl ClassMergeInner {
             && let Some(hint) = css.hint.clone()
             && css.hint_sent.as_ref() != Some(&hint)
         {
-            get_driver_dom().set_attr(id_dom, "v-css", &hint);
+            get_driver_dom().set_attr(id_dom, "v-css", hint.as_str());
             css.hint_sent = Some(hint);
         }
     }
@@ -116,7 +119,7 @@ impl DomElementClassMerge {
         });
     }
 
-    pub fn set_css(&self, new_value: Css, debug_class_name: Option<String>) {
+    pub fn set_css(&self, new_value: Css, debug_class_name: Option<StaticString>) {
         self.inner.change(|state| {
             let resolved = get_css_manager().get_class_name(&new_value);
             let hint_sent = state.css.as_mut().and_then(|css| css.hint_sent.take());

@@ -114,10 +114,10 @@ pub use dom::{
 pub use dom_macro::{AttrGroup, AttrGroupBinding, AttrGroupValue, EmbedDom};
 pub use driver_module::{
     api::FrameRequest,
-    driver::{Driver, FetchMethod, FetchResult, get_driver, transaction},
+    driver::{Driver, FetchMethod, FetchResult, get_driver, static_path, transaction},
     js_value::{
         JsJson, JsJsonContext, JsJsonDeserialize, JsJsonNumber, JsJsonSerialize, JsObject,
-        from_json, object_insert, to_json,
+        from_json, object_insert, read_variant, to_json,
     },
 };
 pub use exports::start_app;

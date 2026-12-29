@@ -21,13 +21,6 @@ use super::group_attrs::convert_group_attrs;
 
 pub(super) const COMPONENT_ATTR_FORMAT_ERROR: &str = "in component. Expected key=\"value\", key={value}, key={}, group:key=\"value\", group:key={value} {value} or {..value} attribute.";
 
-pub(super) fn convert_child_to_component(node: &Node) -> TokenStream2 {
-    let cmp_stream = convert_to_component(node);
-    quote! {
-        .child(#cmp_stream)
-    }
-}
-
 pub(super) fn convert_to_component(node: &Node) -> TokenStream2 {
     let element = match node {
         Node::Element(el) => el,

@@ -17,7 +17,7 @@ pub(crate) fn include_static_inner(input: TokenStream) -> TokenStream {
             let track_build_id = track_build_id();
             quote! {{
                 #track_build_id
-                vertigo::get_driver().public_build_path(#hash)
+                vertigo::static_path(#hash)
             }}
             .into()
         }

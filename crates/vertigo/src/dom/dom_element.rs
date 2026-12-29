@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::{
-    AttrGroupValue, Computed, DomText, Drawing, DropFileItem, DropResource, JsJson,
+    AttrGroupValue, Computed, DomText, Drawing, DropFileItem, DropResource, EmbedDom, JsJson,
     dev::JsJsonListDecoder,
     driver_module::{StaticString, api::api_callbacks, get_driver_dom},
     get_driver,
@@ -70,8 +70,15 @@ impl DomElement {
         if name == "class" {
             self.set_class(AttrText::Static(value));
         } else {
-            get_driver_dom().set_attr(self.id_dom, name, value);
+            self.set_attr_static(name, value);
         }
+    }
+
+    /// Out of line, as an app has hundreds of literal attributes and the way to the driver is
+    /// longer than a call.
+    #[inline(never)]
+    fn set_attr_static(&self, name: &'static str, value: &'static str) {
+        get_driver_dom().set_attr(self.id_dom, name, value);
     }
 
     /// The name is known when the element is built, so `class` is told apart from everything
@@ -238,8 +245,27 @@ impl DomElement {
         self
     }
 
+    /// The children of `{..values}` in [`dom!`](crate::dom!)
+    #[doc(hidden)]
+    pub fn add_children(&self, children: Vec<DomNode>) {
+        for child_node in children {
+            self.add_child(child_node)
+        }
+    }
+
+    /// The child `{value}` in [`dom!`](crate::dom!).
+    ///
+    /// Out of line, so that the conversion and the insertion are once per type in an app, not
+    /// once per child.
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn add_embedded<T: EmbedDom>(&self, value: T) {
+        self.add_child(value.embed())
+    }
+
     pub fn css(self, css: impl Into<CssAttrValue>) -> Self {
-        self.css_with_class_name(css, None)
+        self.set_css(css.into(), None);
+        self
     }
 
     pub fn css_with_class_name(
@@ -247,8 +273,21 @@ impl DomElement {
         css: impl Into<CssAttrValue>,
         debug_class_name: Option<String>,
     ) -> Self {
-        let css = css.into();
+        self.set_css(css.into(), debug_class_name.map(StaticString::from));
+        self
+    }
 
+    /// `css={css}` in [`dom!`](crate::dom!), out of line like [`Self::add_embedded`].
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn add_css(&self, css: impl Into<CssAttrValue>, debug_class_name: Option<&'static str>) {
+        self.set_css(css.into(), debug_class_name.map(StaticString::from));
+    }
+
+    /// Inline, so that the match folds in each of its callers, which know the variant from the
+    /// type: an app without a reactive `css` doesn't get the code for one.
+    #[inline]
+    fn set_css(&self, css: CssAttrValue, debug_class_name: Option<StaticString>) {
         match css {
             CssAttrValue::Css(css) => {
                 self.class_manager().set_css(css, debug_class_name);
@@ -261,7 +300,6 @@ impl DomElement {
                 });
             }
         }
-        self
     }
 
     /// The picture of a `<canvas>`, see [`Drawing`]. Each new drawing clears the canvas and is

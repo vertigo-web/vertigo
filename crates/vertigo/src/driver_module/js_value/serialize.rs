@@ -35,6 +35,60 @@ pub fn object_insert(object: &mut JsObject, key: &'static str, value: JsJson) {
     object.insert(key.to_string(), value);
 }
 
+/// Which variant of an enum `json` is: its place in `simple` - the `simple_len` variants without
+/// data, each written as its name alone - or, counted on from there, in `compound`, and the data
+/// it carries. Used by `AutoJsJson`.
+///
+/// Out of line and generic over nothing, for the same reason as [`object_insert`]: each derived
+/// enum adds the names of its variants and a match on a number, and not a comparison with each
+/// name and an error for each way to get it wrong.
+///
+/// The names come in one byte string, each after a byte with its length. A slice of `&str` would
+/// take another eight bytes for each, its address and its length.
+#[doc(hidden)]
+#[inline(never)]
+pub fn read_variant(
+    context: &JsJsonContext,
+    json: JsJson,
+    simple: &[u8],
+    simple_len: usize,
+    compound: &[u8],
+) -> Result<(usize, JsJson), JsJsonContext> {
+    match json {
+        JsJson::String(name) => match variant_position(simple, &name) {
+            Some(index) => Ok((index, JsJson::Null)),
+            None => Err(context.add(["Invalid simple variant ", &name].concat())),
+        },
+        // One key, unless the data is not of this enum. Of more, the variant declared first.
+        JsJson::Object(object) => object
+            .into_iter()
+            .filter_map(|(name, value)| Some((variant_position(compound, &name)?, value)))
+            .min_by_key(|(index, _)| *index)
+            .map(|(index, value)| (simple_len + index, value))
+            .ok_or_else(|| context.add("Value not matched with any variant")),
+        other => {
+            let message = [
+                "Invalid type ",
+                other.typename(),
+                " while decoding enum, expected string or object",
+            ]
+            .concat();
+            Err(context.add(message))
+        }
+    }
+}
+
+/// Where `name` is among the `names` of [`read_variant`].
+fn variant_position(mut names: &[u8], name: &str) -> Option<usize> {
+    std::iter::from_fn(|| {
+        let (length, rest) = names.split_first()?;
+        let (variant, rest) = rest.split_at_checked(usize::from(*length))?;
+        names = rest;
+        Some(variant)
+    })
+    .position(|variant| variant == name.as_bytes())
+}
+
 pub trait JsJsonDeserialize
 where
     Self: Sized,

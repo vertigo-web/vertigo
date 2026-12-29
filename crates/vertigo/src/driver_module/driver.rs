@@ -147,6 +147,15 @@ fn transaction_graph() -> Graph {
     crate::reactive::default_graph()
 }
 
+/// The public path of a file of the build, which `include_static!` expands to.
+///
+/// Out of line, so that each file adds a call and its path, and not the way to the driver.
+#[doc(hidden)]
+#[inline(never)]
+pub fn static_path(path: &'static str) -> String {
+    get_driver().public_build_path(path)
+}
+
 /// Set of functions to communicate with the browser.
 pub struct Driver {
     spawn_executor: Rc<Executable>,
