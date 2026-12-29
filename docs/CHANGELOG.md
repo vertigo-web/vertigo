@@ -11,6 +11,9 @@
 
 ### Fixed
 
+* **Security:** in the server's page, a `</style>` in a value in `css!`, or in the text of a
+  `<style>`, ended the element. What followed it became a part of the page, so a visitor's value
+  could add a script. The same went for a `</script>` in the text of a `<script>`, f. ex. in JSON.
 * The server didn't escape the text of a `<style>` or a `<script>` in an `<svg>`, where the browser
   reads it as any other text: `&copy` in it became `©`, and a tag, f. ex. in a comment, an element.
 * vertigo-cli: `just` alone in a project made from the fullstack template removed everything built.
