@@ -7,6 +7,8 @@ use crate::serve::ServeOptsInner;
 
 #[derive(Args, Debug, Clone)]
 pub struct WatchOpts {
+    /// Port on which the page hears of a new build - another one for each app watched at the
+    /// same time
     #[arg(long, default_value_t = {5555})]
     pub port_watch: u16,
 

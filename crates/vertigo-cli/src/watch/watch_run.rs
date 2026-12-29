@@ -2,7 +2,7 @@ use actix_cors::Cors;
 use actix_web::{App, HttpServer, rt::System, web};
 use notify::RecursiveMode;
 use std::{path::Path, process::exit, sync::Arc, time::Duration};
-use tokio::sync::{Notify, watch::Sender};
+use tokio::sync::{Mutex, Notify, watch::Sender};
 use tokio_retry::{Retry, strategy::FibonacciBackoff};
 
 use crate::build::{Workspace, get_workspace};
@@ -131,7 +131,7 @@ pub async fn run(mut opts: WatchOpts) -> Result<(), ErrorCode> {
             .app_data(web::Data::new(rx.clone()))
     })
     .workers(1)
-    .bind("127.0.0.1:5555")
+    .bind(("127.0.0.1", opts.port_watch))
     .map_err(|err| {
         log::error!("Watch server bind error: {err}");
         ErrorCode::WatcherError
@@ -164,6 +164,7 @@ pub async fn run(mut opts: WatchOpts) -> Result<(), ErrorCode> {
             }
         }
     }
+    let build_turn = Arc::new(Mutex::new(()));
     let mut version = 0;
 
     loop {
@@ -185,7 +186,7 @@ pub async fn run(mut opts: WatchOpts) -> Result<(), ErrorCode> {
 
         log::info!("Build run...");
 
-        let spawn = build_and_watch(version, tx.clone(), &opts, &ws);
+        let spawn = build_and_watch(version, tx.clone(), &opts, &ws, build_turn.clone());
 
         tokio::select! {
             msg = term_signal() => {
@@ -207,11 +208,21 @@ fn build_and_watch(
     tx: Arc<Sender<Status>>,
     opts: &WatchOpts,
     ws: &Workspace,
+    build_turn: Arc<Mutex<()>>,
 ) -> SpawnOwner {
     let opts = opts.clone();
     let ws = ws.clone();
     SpawnOwner::new(async move {
-        match crate::build::run_with_ws(opts.to_build_opts(), &ws, true) {
+        // A build blocks, so turning its task off doesn't stop it. The next one, to the same
+        // destination, waits here until it's over - and never starts, if turned off by then.
+        let turn = build_turn.lock().await;
+        let result = crate::build::run_with_ws(opts.to_build_opts(), &ws, true);
+        drop(turn);
+
+        // One turned off during the build ends here, before it reports or serves what's outdated
+        tokio::task::yield_now().await;
+
+        match result {
             Ok(()) => {
                 log::info!("Build successful.");
 

@@ -32,6 +32,11 @@
   `include_static!` files.
 * A build failed now and then with tailwind classes run together, f. ex. `flexp-4`, as "not found in
   the generated CSS", when two crates with classes were compiled at the same time.
+* vertigo-cli: `vertigo watch` ran a build for each file saved during a build, one after another,
+  and the page could show the failure of an outdated one. It runs only one more, with the last
+  changes.
+* vertigo-cli: `vertigo watch --port-watch` told the page another port, but the server stayed on
+  5555, so the page didn't reload and a second app couldn't be watched at the same time.
 
 [#539]: https://github.com/vertigo-web/vertigo/issues/539
 [#595]: https://github.com/vertigo-web/vertigo/issues/595
