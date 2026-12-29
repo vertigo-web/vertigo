@@ -579,6 +579,26 @@ pub use vertigo_macro::main;
 /// ```
 ///
 /// Note the spread operator which utilizes the fact that `Option` is iterable in Rust.
+///
+/// SVG and MathML go in as they do in HTML. An element belongs to what its parent does, so the
+/// link and its title here are the ones of SVG:
+///
+/// ```rust
+/// use vertigo::dom;
+///
+/// dom! {
+///     <svg width="24" height="24">
+///         <a href="/">
+///             <title>"Home"</title>
+///             <path d="M3 11 L12 3 L21 11 V21 H3 Z" />
+///         </a>
+///     </svg>
+/// };
+/// ```
+///
+/// Only a part of an SVG created in one event and put into its `<svg>` in a later one has no
+/// parent to tell yet. If it is one of the elements HTML has too, write it with `svg:` there:
+/// `<svg:a>`, `<svg:title>`, `<svg:style>`, `<svg:script>`.
 pub use vertigo_macro::dom;
 
 /// Allows to create [DomElement] using HTML tags.

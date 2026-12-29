@@ -13,8 +13,8 @@
 //! runs SSR for that route.
 //!
 //! By the same token, links that leave the site must not be clicked: `hydrateLink` ignores
-//! `http://` and `https://`, so the YouTube link on Game Of Life and the link inside the SVG
-//! would navigate the browser away from the app.
+//! `http://` and `https://`, so the YouTube link on Game Of Life and the first link inside the
+//! SVG would navigate the browser away from the app.
 
 use std::path::PathBuf;
 
@@ -882,9 +882,7 @@ pub async fn github_explorer(ctx: &Ctx) -> Result<()> {
     // The tab echoes back which repo it is showing. This used to be `<text computed={..} />`,
     // which rendered nothing at all, and the assertion here had to read the value off an
     // attribute instead: `computed` is not special to `dom!` so it became a plain attribute
-    // rather than the element's content, and `text` is on vertigo's SVG tag list (the
-    // workaround for issue #539) so the element was created in the SVG namespace, where a
-    // browser paints nothing unless it sits inside an `<svg>`.
+    // rather than the element's content.
     ctx.wait_for_text("Showing: vertigo-web/vertigo").await?;
 
     // All four fields the response carries. `Branch` nests three deep -
@@ -2061,25 +2059,48 @@ pub async fn ws_collection(ctx: &Ctx) -> Result<()> {
     .await
 }
 
-/// Namespaced elements, and where a click on them was. The link leaves the site, so only the
-/// circle above it is clicked.
+/// Elements of SVG and MathML, where a click on them was, and a link among them.
 pub async fn svg(ctx: &Ctx) -> Result<()> {
     open(ctx, "Svg", "Link in SVG").await?;
 
     check_eq(count(ctx, "svg circle").await, 1, "the svg circle")?;
-    check_eq(count(ctx, "svg path").await, 2, "both svg paths")?;
+    check_eq(count(ctx, "svg path").await, 3, "the svg paths")?;
+    check_eq(count(ctx, "svg a > title").await, 2, "the titles of links")?;
+    check_eq(count(ctx, "math msup").await, 1, "the formula")?;
 
-    // The middle of the circle, at 50, 50 of the picture 100 by 150: 25 px above its middle.
+    // A selector finds `<a>` and `<title>` of HTML just as well, but in an SVG a browser shows
+    // nothing of them. The name alone doesn't tell which one is meant, the parent does.
+    for (root, namespace) in [
+        ("svg", "http://www.w3.org/2000/svg"),
+        ("math", "http://www.w3.org/1998/Math/MathML"),
+    ] {
+        let others = ctx
+            .js_with(
+                "const [root, namespace] = arguments;\
+                 return Array.from(document.querySelectorAll(`${root}, ${root} *`))\
+                     .filter((element) => element.namespaceURI !== namespace)\
+                     .map((element) => element.localName).join();",
+                vec![json!(root), json!(namespace)],
+            )
+            .await?;
+        check_eq(
+            others,
+            json!(""),
+            format!("the elements of another namespace in the <{root}>"),
+        )?;
+    }
+
+    // The middle of the circle, at 50, 50 of the picture 100 by 200: 50 px above its middle.
     let picture = ctx.find(By::Css("svg")).await?;
     ctx.driver
         .action_chain()
-        .move_to_element_with_offset(&picture, 0, -25)
+        .move_to_element_with_offset(&picture, 0, -50)
         .click()
         .perform()
         .await
         .context("clicking the circle failed")?;
     // The browser puts the pointer on a whole pixel, and the picture may not be on one.
-    ctx.wait_for_text("of 100 × 150").await?;
+    ctx.wait_for_text("of 100 × 200").await?;
     let text = ctx.page_text().await?;
     let at: Vec<f64> = text
         .split_once("Clicked at ")
@@ -2100,7 +2121,23 @@ pub async fn svg(ctx: &Ctx) -> Result<()> {
         "document.querySelector('svg').dispatchEvent(new MouseEvent('click', { bubbles: true }));",
     )
     .await?;
-    ctx.wait_for_text("Clicked without a pointer").await
+    ctx.wait_for_text("Clicked without a pointer").await?;
+
+    // The app follows the link to its own page, as it does those of HTML. The browser would load
+    // the page anew, with a new `window`.
+    ctx.js("window.sameWindow = true;").await?;
+    ctx.find(By::Css("svg a[href='/paint'] text"))
+        .await
+        .context("the link to the Paint tab")?
+        .click()
+        .await
+        .context("clicking the link in the SVG failed")?;
+    ctx.wait_for_path("/paint").await?;
+    check_eq(
+        ctx.js("return window.sameWindow === true;").await?,
+        json!(true),
+        "the link in the SVG opened the tab without loading the page",
+    )
 }
 
 /// Canvases drawn from a `Computed<Drawing>`, a brush on pointer events, and stamps cut out of

@@ -34,6 +34,24 @@ export default [
         ],
     },
     {
+        input: 'crates/vertigo/src/driver_module/src_js/api/command/dom/namespaces.test.ts',
+        output: [
+            {
+                sourcemap: true,
+                file: 'build/namespaces.test.js',
+                format: 'cjs',
+                // The chunks `DriverDom` loads, in the same file
+                inlineDynamicImports: true,
+            }
+        ],
+        plugins: [
+            typescript({
+                sourceMap: true,
+                inlineSources: true,
+            }),
+        ],
+    },
+    {
         input: 'crates/vertigo/src/driver_module/src_js/api/command/dom/injects.test.ts',
         output: [
             {

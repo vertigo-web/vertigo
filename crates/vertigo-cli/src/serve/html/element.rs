@@ -20,10 +20,10 @@ impl Element {
     pub fn new(name: impl Into<String>) -> Self {
         let name = name.into();
 
-        // `svg:a` etc. disambiguate at the `dom!` level.
+        // `svg:a` etc. tell which `<a>` is meant when it has no parent in the browser yet.
         // In markup the namespace comes from sitting inside `<svg>`.
         // To a parser `<svg:a>` is not an SVG anchor but an unknown element with a colon.
-        // The browser-side applier strips it the same way (`createElement` in `tags.ts`),
+        // The browser-side applier strips it the same way (`localName` in `namespaces.ts`),
         // and hydration can only pair the two up if they agree here.
         let name = match name.strip_prefix("svg:") {
             Some(stripped) => stripped.to_string(),

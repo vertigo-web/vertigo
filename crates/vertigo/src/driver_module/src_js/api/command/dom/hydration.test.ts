@@ -66,7 +66,7 @@ class MockElement extends MockNode {
     addEventListener(_event: string, _callback: (e: any) => void) { }
 }
 
-/// An element in the SVG namespace.
+/// An element in the namespace of SVG or MathML.
 ///
 /// The distinction that matters here is the only one hydration can see: `createElementNS`
 /// keeps the case it was given, and the HTML parser adjusts server-rendered SVG the same way,
@@ -255,26 +255,43 @@ function testAttributeMismatch() {
     assert(divNode.getAttribute('class') === 'new', "Attributes updated");
 }
 
-// 5. SVG keeps its own casing
+// 5. SVG and MathML keep their own casing
 function testSvgHydration() {
     console.log("\n--- Test hydration 5: SVG tag names ---");
     clearBody();
 
-    // DOM: <svg><path/><linearGradient/></svg>, as the HTML parser builds it from SSR markup.
+    // DOM: <svg><path/><linearGradient/><a><title/></a><a/></svg><math/>, as the HTML parser
+    // builds it from SSR markup.
     const svg = new MockSvgElement('svg');
     const path = new MockSvgElement('path');
     const gradient = new MockSvgElement('linearGradient');
+    const link = new MockSvgElement('a');
+    const title = new MockSvgElement('title');
+    const prefixed = new MockSvgElement('a');
+    const math = new MockSvgElement('math');
     svg.appendChild(path);
     svg.appendChild(gradient);
+    svg.appendChild(link);
+    link.appendChild(title);
+    svg.appendChild(prefixed);
     documentMock.body.appendChild(svg);
+    documentMock.body.appendChild(math);
 
     const commands: CommandType[] = [
         { CreateNode: { id: 50, name: 'svg' } },
         { CreateNode: { id: 51, name: 'path' } },
         { CreateNode: { id: 52, name: 'linearGradient' } },
+        { CreateNode: { id: 53, name: 'a' } },
+        { CreateNode: { id: 54, name: 'title' } },
+        { CreateNode: { id: 55, name: 'svg:a' } },
+        { CreateNode: { id: 56, name: 'math' } },
         { InsertBefore: { parent: 3, child: 50, ref_id: null } },
         { InsertBefore: { parent: 50, child: 51, ref_id: null } },
         { InsertBefore: { parent: 50, child: 52, ref_id: null } },
+        { InsertBefore: { parent: 50, child: 53, ref_id: null } },
+        { InsertBefore: { parent: 53, child: 54, ref_id: null } },
+        { InsertBefore: { parent: 50, child: 55, ref_id: null } },
+        { InsertBefore: { parent: 3, child: 56, ref_id: null } },
     ];
 
     const mapNodes = new MapNodes();
@@ -283,8 +300,12 @@ function testSvgHydration() {
     assert(mapNodes.getAnyOption(50) as any === svg, "<svg> claimed, not rebuilt");
     assert(mapNodes.getAnyOption(51) as any === path, "<path> claimed");
     assert(mapNodes.getAnyOption(52) as any === gradient, "<linearGradient> claimed");
-    assert(documentMock.body.childNodes.length === 1, "SVG subtree survived");
-    assert(report.matched === report.hydratable, "every SVG vnode matched");
+    assert(mapNodes.getAnyOption(53) as any === link, "<a> claimed, a name HTML has too");
+    assert(mapNodes.getAnyOption(54) as any === title, "<title> claimed");
+    assert(mapNodes.getAnyOption(55) as any === prefixed, "<svg:a> claimed, which the server sends as <a>");
+    assert(mapNodes.getAnyOption(56) as any === math, "<math> claimed");
+    assert(documentMock.body.childNodes.length === 2 && svg.childNodes.length === 4, "SVG subtree survived");
+    assert(report.matched === report.hydratable && report.discarded === 0, "every vnode of it matched");
 }
 
 // 6. The batch never contained <body>

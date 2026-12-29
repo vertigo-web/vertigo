@@ -7,7 +7,7 @@ import { CommandCursor, Tag, decodeCommands, readNames } from "./dom_wire";
 import { MapNodes } from "./map_nodes";
 import { ModuleControllerType } from "../../../wasm_init";
 import { Metadata } from "../../metadata";
-import { createElement } from "./tags";
+import { Namespaces, localName } from "./namespaces";
 import { LazyCanvases } from "../canvas_lazy";
 import type { Told } from "../canvas";
 import { LazyGpus } from "../gpu_lazy";
@@ -107,6 +107,7 @@ const indexOfName = (names: Array<string>, wanted: string): number =>
 export class DriverDom {
     private appLocation: AppLocation;
     public readonly nodes: MapNodes;
+    private readonly namespaces: Namespaces;
     private readonly callbacks: CallbackManager;
     private readonly canvases: LazyCanvases = new LazyCanvases();
     private readonly gpus: LazyGpus;
@@ -114,6 +115,7 @@ export class DriverDom {
     public constructor(private readonly metadata: Metadata, appLocation: AppLocation, getWasm: () => ModuleControllerType<ExportType>) {
         this.appLocation = appLocation;
         this.nodes = new MapNodes();
+        this.namespaces = new Namespaces(this.nodes);
         this.callbacks = new CallbackManager(getWasm);
         // An image a texture took is one less for the canvases to keep
         this.gpus = new LazyGpus((callback_id, event) => {
@@ -209,6 +211,8 @@ export class DriverDom {
         // `toLocaleLowerCase()` on every SetAttr and on every created node.
         const autofocusName = indexOfName(names, 'autofocus');
         const anchorName = indexOfName(names, 'a');
+        const svgAnchorName = indexOfName(names, 'svg:a');
+        const localNames = names.map(localName);
 
         const setFocus: Set<number> = new Set();
 
@@ -222,6 +226,9 @@ export class DriverDom {
         // Applying a command is guarded per command, exactly as it was before this format
         // existed: one missing node id is logged and the rest of the batch still lands.
         try {
+            // Read ahead: an element is created before the batch tells where it goes
+            const namespaceOf = this.namespaces.read(cursor.copy(), names);
+
             while (!cursor.isEmpty()) {
                 const tag = cursor.byte();
 
@@ -229,8 +236,9 @@ export class DriverDom {
                     case Tag.CreateNode: {
                         const id = cursor.varint();
                         const name = cursor.varint();
+                        const isAnchor = name === anchorName || name === svgAnchorName;
                         try {
-                            this.createNode(id, names[name] ?? '', name === anchorName);
+                            this.createNode(id, localNames[name] ?? '', isAnchor, namespaceOf?.(id));
                         } catch (error) { applyFailed(error, 'CreateNode'); }
                         break;
                     }
@@ -390,7 +398,7 @@ export class DriverDom {
         scrollToPendingFragment();
     }
 
-    private createNode(id: number, name: string, isAnchor: boolean) {
+    private createNode(id: number, name: string, isAnchor: boolean, namespace: string | undefined) {
         // Root nodes (html/head/body) already exist in the real DOM
         if (id === 1 || id === 2 || id === 3) {
             return;
@@ -400,7 +408,10 @@ export class DriverDom {
             return;
         }
 
-        const node = createElement(name);
+        // Without a namespace it's HTML, see `Namespaces.read`
+        const node = namespace
+            ? document.createElementNS(namespace, name)
+            : document.createElement(name);
         this.nodes.set(id, node);
 
         if (isAnchor) {

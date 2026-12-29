@@ -104,6 +104,9 @@ take an [`AttrGroup`](crate::AttrGroup) prop.
   Find all of them as the `on_*` methods of [`DomElement`](crate::DomElement).
 - Styles: `css={...}` with a [`css!`](crate::css) value, or tailwind with `tw="flex gap-2"`.
   Plain `class="..."` works too.
+- SVG and MathML go in as they do in HTML: `<a>` and `<title>` in an `<svg>` are the ones of SVG,
+  with no prefix. Write `href`, not `xlink:href`, which browsers ignore on an element created by
+  the app.
 
 ```rust
 use vertigo::{css, dom};
