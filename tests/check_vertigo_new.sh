@@ -23,6 +23,19 @@ test ! -e no_agents_app/CLAUDE.md
 test -f no_agents_app/src/lib.rs
 rm -r agents_app no_agents_app
 
+echo "*** Testing existing directories***"
+
+mkdir existing_app this_app
+echo "mine" > existing_app/README.md
+# With the slash a shell completes it with
+./vertigo new existing_app/
+grep 'name = "existing_app"' existing_app/Cargo.toml
+grep "mine" existing_app/README.md
+# The project's files are there now, and none gets overwritten
+if ./vertigo new existing_app; then exit 1; fi
+(cd this_app && ../vertigo new . && grep 'name = "this_app"' Cargo.toml)
+rm -r existing_app this_app
+
 echo "*** Testing frontend template***"
 
 ./vertigo new frontend_app --template frontend

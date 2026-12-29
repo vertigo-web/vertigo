@@ -29,6 +29,7 @@ project, grep the crate's `src/` for it.
   <http://127.0.0.1:4444>, without the backend's API. It never exits either.
 - `just build-fe` - one frontend build, the quickest check that the frontend compiles
 - `just lint` - clippy
+- `just` - lists all the recipes
 
 ## Layout
 

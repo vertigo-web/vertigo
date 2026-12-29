@@ -1,25 +1,36 @@
+# List available recipes
+default:
+    @just --list
+
+# Remove everything built
 cleanall:
     cargo clean
     rm -rf build
 
+# Run clippy on the whole workspace
 lint:
     cargo clippy --all --all-targets --all-features -- -D clippy::all
 
 # BE
 
+# Build the frontend and run the backend on http://127.0.0.1:8080
 run-be: build-fe
     cargo run
 
+# Build the backend for release
 build-be:
     cargo build --release
 
+# Build the frontend and the backend for release
 build: build-fe build-be
 
 # FE
 
+# Serve the frontend alone on http://127.0.0.1:4444, rebuilt on every change
 watch-fe:
     vertigo watch --dest-dir build
 
+# Build the frontend for release into build/
 build-fe:
     rm -rf build
     vertigo build --wasm-run-source-map --dest-dir build
