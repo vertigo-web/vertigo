@@ -1,10 +1,10 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
-use crate::get_target_dir::get_target_dir;
+use crate::get_target_dir::{get_tailwind_dir, get_target_dir};
 
 pub(crate) fn get_tailwind_classes_dir() -> Result<PathBuf, Box<dyn Error>> {
-    let dir = get_target_dir().join("tailwind");
+    let dir = get_tailwind_dir();
     std::fs::create_dir_all(&dir)
         .map_err(|err| format!("Can't create tailwind subdirectory: {}", err))?;
     Ok(dir)

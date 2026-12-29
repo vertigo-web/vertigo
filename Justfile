@@ -108,6 +108,7 @@ ci:
     tests/check_licenses.sh
     tests/js_tests.sh
     tests/check_vertigo_new.sh
+    tests/check_overlapping_builds.sh
 
 # All tests (e2e-tests includes the demo suite)
 all-tests: unit-tests e2e-tests

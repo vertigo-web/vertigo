@@ -76,12 +76,6 @@ impl WasmPath {
         std::fs::read(&self.path)
     }
 
-    pub fn push<P: AsRef<std::path::Path>>(&mut self, names: &[P]) {
-        for name in names {
-            self.path.push(name);
-        }
-    }
-
     pub fn exists(&self) -> bool {
         self.path.exists()
     }

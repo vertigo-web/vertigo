@@ -25,7 +25,15 @@
   when its parent does, as in the server's page, and needs no `svg:` before its name. [#539]
 * MathML became plain text in the browser, even a formula the server had sent.
 * A click on an `<svg:a>` created in the browser loaded the page anew.
+* Two builds of one workspace at the same time, f. ex. of a site and of its admin panel, lost their
+  `include_static!` files and tailwind classes or got each other's, mostly without an error. Each
+  build collects its own now. It takes both vertigo and vertigo-cli from this version.
+* A build started in a subdirectory of the workspace with a relative `--target-dir` lost its
+  `include_static!` files.
+* A build failed now and then with tailwind classes run together, f. ex. `flexp-4`, as "not found in
+  the generated CSS", when two crates with classes were compiled at the same time.
 
+[#539]: https://github.com/vertigo-web/vertigo/issues/539
 [#595]: https://github.com/vertigo-web/vertigo/issues/595
 
 ## 0.15.3 - 2026-12-28

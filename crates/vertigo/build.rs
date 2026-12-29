@@ -15,11 +15,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // NOTE: Never declare `cargo:rerun-if-changed` for `dir` or anything below it.
     // It is pure output of this script, and cargo watches directories recursively,
-    // so watching it guarantees a false invalidation on every build: `include_static!`
-    // writes into `static/included` while downstream crates are being expanded, and
-    // every vertigo build-script unit sharing this target dir rewrites these files.
-    // Cleanup of `static/included` and `tailwind` belongs to vertigo-cli, which is
-    // the only thing that sets VERTIGO_BUNDLE (see cli's cargo_build.rs).
+    // so watching it guarantees a false invalidation on every build: every vertigo
+    // build-script unit sharing this target dir rewrites these files.
 
     bundle_file(
         "src/driver_module/wasm_run.js",
