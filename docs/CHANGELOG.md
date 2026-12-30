@@ -1,67 +1,55 @@
 <!-- markdownlint-configure-file { "no-duplicate-heading": { "siblings_only": true } } -->
 
 <!-- markdownlint-disable-next-line first-line-h1 -->
-## Unreleased
+## 0.15.4 - 2026-12-31
 
 ### Added
 
-* vertigo-cli: `vertigo new` makes the project also in a directory that has files already, f. ex.
-  a repository just cloned, and `vertigo new .` in the current one. It overwrites none of them: if
-  one is in the way, it writes nothing and names it. A `.gitignore` gets the lines it lacks. [#595]
-* `MountConfig::save_compiled_wasm` saves the app's wasm compiled for SSR in a file, and a server
-  with `MountConfigBuilder::compiled_wasm` loads it from there instead of compiling it. Compiled in
-  a process of its own, the memory the compiler takes doesn't stay with the server.
-  `ServeOptsInner` has a new field for it, `compiled_wasm`.
+* vertigo-cli: `vertigo new` works in a directory that has files already, f. ex. a repository just
+  cloned, and overwrites none of them. [#595]
+* vertigo-cli: `MountConfigBuilder::compiled_wasm`: the server loads the app's wasm compiled ahead
+  by another process, with `MountConfig::save_compiled_wasm`, and so takes less memory.
 
 ### Performance
 
-* vertigo-cli: 3-8% less wasm to download: `wasm-opt` no longer puts a function with a single caller
-  into that caller, which compresses worse.
-* `dom!`, `include_static!` and enums with `AutoJsJson` generate less code: 2% less wasm to download
-  in the demo, 3.5% in an app with hundreds of elements and variants.
+* vertigo-cli: `wasm-opt` runs with options chosen for the size after compression: 3-8% less wasm to
+  download.
+* `dom!`, `include_static!` and enums with `AutoJsJson` generate less code: up to 3.5% less wasm to
+  download.
 
 ### Fixed
 
-* **Security:** in the server's page, a `</style>` in a value in `css!`, or in the text of a
-  `<style>`, ended the element. What followed it became a part of the page, so a visitor's value
-  could add a script. The same went for a `</script>` in the text of a `<script>`, f. ex. in JSON.
-* A value in `css!` with a bracket, a quote or a comment that has no pair harmed more than its own
-  element. After one like `red }` the app panicked, so the server answered 500, and one like
-  `rgb(1, 2` took all the styles after it on the page along. Its declaration is left out now, or the
-  rest of its `css!` if it leaves something open, and the log has an error.
+* **Security:** a `</style>` in a value in `css!` or in a `<style>`, or a `</script>` in a
+  `<script>`, ended the element in the server's page, so a visitor's value could add a script.
+* A value in `css!` with an unpaired bracket, quote or comment made the app panic or broke the
+  styles after it on the page. Its declaration is left out, with an error in the log.
 * A block right after another one in a value in `css!` or in `Css::str`, with no semicolon between
-  them, f. ex. `:hover { ... } :focus { ... }`, was applied to the whole page. It is left out now,
-  and the log has an error.
-* The server didn't escape the text of a `<style>` or a `<script>` in an `<svg>`, where the browser
-  reads it as any other text: `&copy` in it became `©`, and a tag, f. ex. in a comment, an element.
-* vertigo-cli: `just` alone in a project made from the fullstack template removed everything built.
-  It lists the recipes, each with a description now. [#595]
-* vertigo-cli: `vertigo new my_app/`, with the slash a shell adds when it completes a directory's
-  name, named the package `my_app/`, which cargo refuses.
-* In the browser, `<a>`, `<title>`, `<style>` and `<script>` in an `<svg>` became the ones of HTML,
-  so f. ex. a link there wasn't shown, even one the server had sent. An element now belongs to SVG
-  when its parent does, as in the server's page, and needs no `svg:` before its name. [#539]
-* MathML became plain text in the browser, even a formula the server had sent.
+  them, was applied to the whole page. It is left out, with an error in the log.
+* The server didn't escape the text of a `<style>` or a `<script>` in an `<svg>`, so the browser
+  read a tag or an `&copy` in it as markup.
+* vertigo-cli: `just` alone in a project from the fullstack template removed everything built.
+  In a new one it lists the recipes. [#595]
+* vertigo-cli: `vertigo new my_app/`, with a slash at the end, named the package `my_app/`, which
+  cargo refuses.
+* In the browser, `<a>`, `<title>`, `<style>` and `<script>` in an `<svg>` became elements of HTML,
+  so f. ex. a link there wasn't shown. They need no `svg:` before the name. [#539]
+* MathML became plain text in the browser.
 * A click on an `<svg:a>` created in the browser loaded the page anew.
-* Two builds of one workspace at the same time, f. ex. of a site and of its admin panel, lost their
-  `include_static!` files and tailwind classes or got each other's, mostly without an error. Each
-  build collects its own now. It takes both vertigo and vertigo-cli from this version.
+* Two builds of one workspace at the same time lost or mixed up their `include_static!` files and
+  tailwind classes. The fix takes both vertigo and vertigo-cli from this version.
 * A build started in a subdirectory of the workspace with a relative `--target-dir` lost its
   `include_static!` files.
-* A build failed now and then with tailwind classes run together, f. ex. `flexp-4`, as "not found in
-  the generated CSS", when two crates with classes were compiled at the same time.
-* vertigo-cli: `vertigo watch` ran a build for each file saved during a build, one after another,
-  and the page could show the failure of an outdated one. It runs only one more, with the last
-  changes.
-* vertigo-cli: `vertigo watch --port-watch` told the page another port, but the server stayed on
-  5555, so the page didn't reload and a second app couldn't be watched at the same time.
-* vertigo-cli: `vertigo watch --help` listed `--precompress` twice, the second time as the option of
-  `vertigo build`, which doesn't work there. Only the server's is left.
+* A build failed now and then with tailwind classes run together, f. ex. `flexp-4`, when two crates
+  with classes were compiled at the same time.
+* vertigo-cli: `vertigo watch` ran a build for each file saved during a build, and the page could
+  show the failure of an outdated one.
+* vertigo-cli: `vertigo watch --port-watch` left the server on 5555, so the page didn't reload and a
+  second app couldn't be watched at the same time.
+* vertigo-cli: `vertigo watch --help` listed `--precompress` twice.
 
 ### Internals
 
-* `vertigo` requires `vertigo-macro` in exactly its own version, as the code from the macros calls
-  functions of the `vertigo` they came with.
+* `vertigo` requires exactly its own version of `vertigo-macro`.
 
 [#539]: https://github.com/vertigo-web/vertigo/issues/539
 [#595]: https://github.com/vertigo-web/vertigo/issues/595
