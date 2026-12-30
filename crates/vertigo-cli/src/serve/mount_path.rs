@@ -10,7 +10,7 @@ use vertigo::dev::{
 
 use crate::commons::{ErrorCode, models::IndexModel};
 
-use super::{compiled_wasm, server_state::ssr_engine};
+use super::compiled_wasm;
 
 pub struct MountConfigBuilder {
     pub mount_point: String,
@@ -144,12 +144,13 @@ impl MountConfigBuilder {
     /// long as the server runs. Compiled in a process of its own, that memory goes back to the
     /// system, and the server starts at once when the file is there already.
     ///
-    /// When the file can't be used, f. ex. there's none or another version of wasmtime wrote it,
-    /// the server logs a warning and compiles the wasm.
+    /// The file fits only the wasm it was compiled from, the version of wasmtime, and a CPU with
+    /// the features of the one it was compiled on. When it doesn't fit, or there's none, the server
+    /// logs a warning and compiles the wasm. So save it anew with each build, on the machine the
+    /// server runs on, and give each mounted app a file of its own.
     ///
     /// The file holds machine code the server runs: keep it where only the server's user can
-    /// write. Nothing checks that it was compiled from the wasm in the build, so save it anew with
-    /// each build, or name it after the wasm.
+    /// write.
     ///
     /// ```no_run
     /// use std::process::Command;
@@ -162,12 +163,16 @@ impl MountConfigBuilder {
     ///
     /// // The same binary, started below to only compile the wasm
     /// if std::env::args().nth(1).as_deref() == Some("compile-wasm") {
+    ///     std::fs::create_dir_all("./cache").unwrap();
     ///     mount_config.save_compiled_wasm("./cache/app.cwasm").unwrap();
     ///     return;
     /// }
     ///
     /// let this_binary = std::env::current_exe().unwrap();
-    /// Command::new(this_binary).arg("compile-wasm").status().unwrap();
+    /// let status = Command::new(this_binary).arg("compile-wasm").status().unwrap();
+    /// if !status.success() {
+    ///     eprintln!("Compiling the wasm ahead failed ({status}), the server will compile it");
+    /// }
     ///
     /// ServerState::init(&mount_config).unwrap();
     /// ```
@@ -299,11 +304,7 @@ impl MountConfig {
     /// system. The server has to be built with the same version of vertigo-cli and wasmtime, which
     /// the same binary always is.
     pub fn save_compiled_wasm(&self, path: impl AsRef<Path>) -> Result<(), ErrorCode> {
-        compiled_wasm::save(
-            &ssr_engine(),
-            Path::new(&self.get_wasm_fs_path()),
-            path.as_ref(),
-        )
+        compiled_wasm::save(self, path.as_ref())
     }
 
     fn translate_to_http(&self, fs_path: impl Into<String>) -> String {

@@ -247,6 +247,9 @@ fn build_and_watch(
                     serve_params.inner.threads = Some(2);
                 }
 
+                // Compiled before this build, so of no use after it
+                serve_params.inner.compiled_wasm = None;
+
                 if let Err(error_code) = crate::serve::run(serve_params, Some(port_watch)).await {
                     log::error!("Error {} while running server", error_code as i32);
                     exit(error_code as i32)
