@@ -711,6 +711,24 @@ mod tests {
     }
 
     #[test]
+    fn the_server_takes_the_module_from_the_file() -> Result<(), Box<dyn std::error::Error>> {
+        let (dest_dir, config) = build("taken")?;
+        let app = wasm("app");
+        let engine = ssr_engine(&app).map_err(|err| format!("{err:?}"))?;
+
+        // One with no imports in place of the build's, to tell them apart
+        let empty = engine.precompile_module(b"\0asm\x01\0\0\0")?;
+        std::fs::write(dest_dir.join("app.cwasm"), empty)?;
+
+        assert!(matches!(
+            build_module_wasm(&engine, &config, &app),
+            Ok((module, _)) if module.imports().len() == 0
+        ));
+
+        Ok(std::fs::remove_dir_all(&dest_dir)?)
+    }
+
+    #[test]
     fn a_file_that_is_no_compiled_module_leaves_compiling_to_the_server() -> std::io::Result<()> {
         let (dest_dir, config) = build("fallback")?;
 
