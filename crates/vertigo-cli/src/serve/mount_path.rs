@@ -1,10 +1,16 @@
 #![allow(clippy::question_mark)]
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use vertigo::dev::{
     VERTIGO_MOUNT_POINT_ENV, VERTIGO_PUBLIC_BUILD_PATH_PLACEHOLDER, VERTIGO_PUBLIC_PATH_ENV,
 };
 
 use crate::commons::{ErrorCode, models::IndexModel};
+
+use super::{compiled_wasm, server_state::ssr_engine};
 
 pub struct MountConfigBuilder {
     pub mount_point: String,
@@ -17,6 +23,7 @@ pub struct MountConfigBuilder {
     pub ssr_fetch_cookies: Vec<String>,
     pub pretty_html: bool,
     pub precompress: bool,
+    pub compiled_wasm: Option<PathBuf>,
 }
 
 impl MountConfigBuilder {
@@ -32,6 +39,7 @@ impl MountConfigBuilder {
             ssr_fetch_cookies: vec![],
             pretty_html: false,
             precompress: false,
+            compiled_wasm: None,
         }
     }
 
@@ -128,6 +136,46 @@ impl MountConfigBuilder {
         self.precompress(!cfg!(debug_assertions))
     }
 
+    /// Load the app's wasm for SSR already compiled, from a file saved with
+    /// [`MountConfig::save_compiled_wasm`], instead of compiling it in
+    /// [`ServerState::init`](crate::serve::ServerState::init).
+    ///
+    /// Compiling takes a lot of memory for a moment, and the allocator may keep much of it for as
+    /// long as the server runs. Compiled in a process of its own, that memory goes back to the
+    /// system, and the server starts at once when the file is there already.
+    ///
+    /// When the file can't be used, f. ex. there's none or another version of wasmtime wrote it,
+    /// the server logs a warning and compiles the wasm.
+    ///
+    /// The file holds machine code the server runs: keep it where only the server's user can
+    /// write. Nothing checks that it was compiled from the wasm in the build, so save it anew with
+    /// each build, or name it after the wasm.
+    ///
+    /// ```no_run
+    /// use std::process::Command;
+    /// use vertigo_cli::serve::{MountConfigBuilder, ServerState};
+    ///
+    /// let mount_config = MountConfigBuilder::new("/", "./build")
+    ///     .compiled_wasm("./cache/app.cwasm")
+    ///     .build()
+    ///     .unwrap();
+    ///
+    /// // The same binary, started below to only compile the wasm
+    /// if std::env::args().nth(1).as_deref() == Some("compile-wasm") {
+    ///     mount_config.save_compiled_wasm("./cache/app.cwasm").unwrap();
+    ///     return;
+    /// }
+    ///
+    /// let this_binary = std::env::current_exe().unwrap();
+    /// Command::new(this_binary).arg("compile-wasm").status().unwrap();
+    ///
+    /// ServerState::init(&mount_config).unwrap();
+    /// ```
+    pub fn compiled_wasm(mut self, path: impl Into<PathBuf>) -> Self {
+        self.compiled_wasm = Some(path.into());
+        self
+    }
+
     pub fn build(self) -> Result<MountConfig, ErrorCode> {
         let mut config = MountConfig::new(
             self.mount_point,
@@ -141,6 +189,7 @@ impl MountConfigBuilder {
         config.ssr_fetch_cookies = self.ssr_fetch_cookies;
         config.pretty_html = self.pretty_html;
         config.precompress = self.precompress;
+        config.compiled_wasm = self.compiled_wasm;
         Ok(config)
     }
 }
@@ -172,6 +221,8 @@ pub struct MountConfig {
     pub pretty_html: bool,
     /// See [`MountConfigBuilder::precompress`]
     pub precompress: bool,
+    /// See [`MountConfigBuilder::compiled_wasm`]
+    pub compiled_wasm: Option<PathBuf>,
 }
 
 impl MountConfig {
@@ -198,6 +249,7 @@ impl MountConfig {
             ssr_fetch_cookies: vec![],
             pretty_html: false,
             precompress: false,
+            compiled_wasm: None,
         };
 
         // The app gets them wherever it runs - in the browser as `data-env-*`, during SSR from
@@ -238,6 +290,20 @@ impl MountConfig {
 
     pub fn get_wasm_fs_path(&self) -> String {
         self.translate_to_fs(&self.wasm_path)
+    }
+
+    /// Compiles the build's wasm and saves the result in the file `path`, for
+    /// [`MountConfigBuilder::compiled_wasm`], where the example is. The directory has to exist.
+    ///
+    /// Call it in a process that ends soon after, so that what the compiler took goes back to the
+    /// system. The server has to be built with the same version of vertigo-cli and wasmtime, which
+    /// the same binary always is.
+    pub fn save_compiled_wasm(&self, path: impl AsRef<Path>) -> Result<(), ErrorCode> {
+        compiled_wasm::save(
+            &ssr_engine(),
+            Path::new(&self.get_wasm_fs_path()),
+            path.as_ref(),
+        )
     }
 
     fn translate_to_http(&self, fs_path: impl Into<String>) -> String {

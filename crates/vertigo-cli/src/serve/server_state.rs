@@ -20,6 +20,7 @@ use crate::{
 };
 
 use super::{
+    compiled_wasm,
     html::HtmlResponse,
     mount_path::MountConfig,
     precompress::{Precompressed, precompress},
@@ -60,7 +61,7 @@ pub struct ServerState {
     /// The module with its imports already resolved by name, once, at startup. Holds the
     /// [`Module`] internally, so there is no separate field for it.
     instance_pre: InstancePre<HostState>,
-    /// What `Module::from_binary` cost at startup.
+    /// What `Module::from_binary` cost at startup, or loading the module compiled ahead.
     module_compile: Duration,
     /// The build's files compressed at startup, if [`MountConfig::precompress`] asked for it.
     precompressed: Arc<Precompressed>,
@@ -80,7 +81,7 @@ impl ServerState {
         mount_config: &MountConfig,
         port_watch: Option<u16>,
     ) -> Result<(), ErrorCode> {
-        let engine = Engine::default();
+        let engine = ssr_engine();
 
         let (module, module_compile) = build_module_wasm(&engine, mount_config)?;
 
@@ -118,7 +119,8 @@ impl ServerState {
         Ok(())
     }
 
-    /// How long compiling this mount point's wasm module took, at startup.
+    /// How long compiling this mount point's wasm module took, at startup, or loading it if it was
+    /// [compiled ahead](super::MountConfigBuilder::compiled_wasm).
     pub fn module_compile_time(&self) -> Duration {
         self.module_compile
     }
@@ -555,6 +557,12 @@ fn first_withheld_read(
     withheld.contains(name) && warned.lock().insert(name.to_string())
 }
 
+/// The engine pages are rendered with. A module compiled ahead has to be compiled for the same
+/// configuration, so it's set only here.
+pub(super) fn ssr_engine() -> Engine {
+    Engine::default()
+}
+
 fn build_module_wasm(
     engine: &Engine,
     mount_path: &MountConfig,
@@ -562,6 +570,12 @@ fn build_module_wasm(
     let full_wasm_path = mount_path.get_wasm_fs_path();
 
     log::info!("Mounting {} -> {full_wasm_path}", mount_path.mount_point());
+
+    if let Some(path) = &mount_path.compiled_wasm
+        && let Some(loaded) = compiled_wasm::load(engine, path)
+    {
+        return Ok(loaded);
+    }
 
     let wasm_content = match std::fs::read(&full_wasm_path) {
         Ok(wasm_content) => wasm_content,
@@ -588,11 +602,99 @@ fn build_module_wasm(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use std::{collections::HashSet, path::PathBuf};
 
     use parking_lot::Mutex;
 
-    use super::first_withheld_read;
+    use crate::commons::ErrorCode;
+
+    use super::{
+        super::{MountConfig, MountConfigBuilder},
+        build_module_wasm, first_withheld_read, ssr_engine,
+    };
+
+    /// A wasm module with nothing in it but a custom section holding `name`
+    fn wasm(name: &str) -> Vec<u8> {
+        let mut wasm = b"\0asm\x01\0\0\0".to_vec();
+        let len = name.len() as u8;
+        wasm.extend([0, len + 1, len]);
+        wasm.extend(name.as_bytes());
+        wasm
+    }
+
+    /// A build in a directory of its own, and a mount taking its wasm from `app.cwasm` there
+    fn build(test: &str) -> std::io::Result<(PathBuf, MountConfig)> {
+        let dest_dir =
+            std::env::temp_dir().join(format!("vertigo-compiled-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(&dest_dir)?;
+        let wasm_path = dest_dir.join("app.wasm");
+        std::fs::write(&wasm_path, wasm("app"))?;
+        std::fs::write(
+            dest_dir.join("index.json"),
+            serde_json::json!({"run_js": "wasm_run.js", "wasm": wasm_path}).to_string(),
+        )?;
+
+        let Ok(config) = MountConfigBuilder::new("/", dest_dir.to_string_lossy())
+            .compiled_wasm(dest_dir.join("app.cwasm"))
+            .build()
+        else {
+            panic!("index.json in {dest_dir:?} should read");
+        };
+
+        Ok((dest_dir, config))
+    }
+
+    #[test]
+    fn a_module_compiled_ahead_is_not_compiled_again() -> std::io::Result<()> {
+        let (dest_dir, config) = build("ahead")?;
+
+        assert!(
+            config
+                .save_compiled_wasm(dest_dir.join("app.cwasm"))
+                .is_ok()
+        );
+        // Nothing left behind under the name it had while being written
+        assert_eq!(std::fs::read_dir(&dest_dir)?.count(), 3);
+
+        // With no wasm to compile, the module can only come from the file
+        std::fs::remove_file(dest_dir.join("app.wasm"))?;
+        assert!(build_module_wasm(&ssr_engine(), &config).is_ok());
+
+        std::fs::remove_dir_all(&dest_dir)
+    }
+
+    #[test]
+    fn a_file_that_is_no_compiled_module_leaves_compiling_to_the_server() -> std::io::Result<()> {
+        let (dest_dir, config) = build("fallback")?;
+
+        // None yet
+        assert!(build_module_wasm(&ssr_engine(), &config).is_ok());
+
+        std::fs::write(dest_dir.join("app.cwasm"), "Ala ma kota")?;
+        assert!(build_module_wasm(&ssr_engine(), &config).is_ok());
+
+        std::fs::remove_file(dest_dir.join("app.wasm"))?;
+        assert!(matches!(
+            build_module_wasm(&ssr_engine(), &config),
+            Err(ErrorCode::ServeWasmReadFailed)
+        ));
+
+        std::fs::remove_dir_all(&dest_dir)
+    }
+
+    #[test]
+    fn wasm_that_does_not_compile_saves_no_file() -> std::io::Result<()> {
+        let (dest_dir, config) = build("broken")?;
+        std::fs::write(dest_dir.join("app.wasm"), "Ala ma kota")?;
+
+        assert!(matches!(
+            config.save_compiled_wasm(dest_dir.join("app.cwasm")),
+            Err(ErrorCode::ServeWasmCompileFailed)
+        ));
+        assert!(!dest_dir.join("app.cwasm").exists());
+
+        std::fs::remove_dir_all(&dest_dir)
+    }
 
     #[test]
     fn a_cookie_withheld_from_the_render_is_warned_of_once() {

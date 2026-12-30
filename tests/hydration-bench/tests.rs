@@ -425,6 +425,7 @@ fn spawn_server(server: Server) -> oneshot::Sender<i32> {
                 // `target/bench/` were taken without it.
                 disable_compression: true,
                 precompress: false,
+                compiled_wasm: None,
                 threads: None,
             },
         };

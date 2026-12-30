@@ -53,6 +53,7 @@ pub async fn run(opts: ServeOpts, port_watch: Option<u16>) -> Result<(), ErrorCo
         pretty_html,
         disable_compression,
         precompress,
+        compiled_wasm,
         threads,
     } = opts.inner;
 
@@ -69,6 +70,7 @@ pub async fn run(opts: ServeOpts, port_watch: Option<u16>) -> Result<(), ErrorCo
     mount_config.ssr_fetch_cookies = ssr_fetch_cookie;
     mount_config.pretty_html = pretty_html;
     mount_config.precompress = precompress;
+    mount_config.compiled_wasm = compiled_wasm;
 
     ServerState::init_with_watch(&mount_config, port_watch)?;
 

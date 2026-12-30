@@ -8,6 +8,10 @@
 * vertigo-cli: `vertigo new` makes the project also in a directory that has files already, f. ex.
   a repository just cloned, and `vertigo new .` in the current one. It overwrites none of them: if
   one is in the way, it writes nothing and names it. A `.gitignore` gets the lines it lacks. [#595]
+* `MountConfig::save_compiled_wasm` saves the app's wasm compiled for SSR in a file, and a server
+  with `MountConfigBuilder::compiled_wasm` loads it from there instead of compiling it. Compiled in
+  a process of its own, the memory the compiler takes doesn't stay with the server.
+  `ServeOptsInner` has a new field for it, `compiled_wasm`.
 
 ### Performance
 

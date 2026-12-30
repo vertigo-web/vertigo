@@ -188,6 +188,7 @@ async fn dom_bench() -> TestResult {
                 // `target/bench/` were taken without it.
                 disable_compression: true,
                 precompress: false,
+                compiled_wasm: None,
                 threads: None,
             },
         };

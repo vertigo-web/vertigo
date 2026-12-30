@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use clap::Args;
 
 use crate::commons::models::CommonOpts;
@@ -85,6 +87,11 @@ pub struct ServeOptsInner {
     /// per megabyte - none for the files `vertigo build` saved compressed next to them)
     #[arg(long, default_value_t = {false})]
     pub precompress: bool,
+
+    /// Only for a program calling [`run`](super::run), no option of the command: see
+    /// [`MountConfigBuilder::compiled_wasm`](super::MountConfigBuilder::compiled_wasm)
+    #[arg(skip)]
+    pub compiled_wasm: Option<PathBuf>,
 
     /// Number of threads to use for processing requests
     ///

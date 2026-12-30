@@ -140,6 +140,7 @@ fn spawn_serve(dest_dir: &str, port: u16, api_port: u16) -> oneshot::Sender<()> 
             // Left on, as a served app has it.
             disable_compression: false,
             precompress: false,
+            compiled_wasm: None,
             threads: None,
         },
     };

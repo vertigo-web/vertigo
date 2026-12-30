@@ -76,6 +76,7 @@ impl Server {
                     pretty_html: false,
                     disable_compression: !compressed,
                     precompress: compressed,
+                    compiled_wasm: None,
                     threads: None,
                 },
             };
