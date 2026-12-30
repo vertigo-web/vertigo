@@ -1,3 +1,4 @@
+mod compiled_wasm;
 mod html;
 mod http_client;
 mod immutable;
