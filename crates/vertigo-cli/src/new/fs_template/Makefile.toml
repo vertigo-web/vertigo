@@ -4,7 +4,7 @@ default_to_workspace = false
 [tasks.cleanall]
 script = '''
     cargo clean
-    rm -rf build
+    rm -rf build cache
 '''
 
 [tasks.lint]

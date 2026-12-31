@@ -5,7 +5,7 @@ default:
 # Remove everything built
 cleanall:
     cargo clean
-    rm -rf build
+    rm -rf build cache
 
 # Run clippy on the whole workspace
 lint:

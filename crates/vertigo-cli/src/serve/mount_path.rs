@@ -136,8 +136,8 @@ impl MountConfigBuilder {
         self.precompress(!cfg!(debug_assertions))
     }
 
-    /// Load the app's wasm for SSR already compiled, from a file saved with
-    /// [`MountConfig::save_compiled_wasm`], instead of compiling it in
+    /// Load the app's wasm for SSR already compiled, from the file that
+    /// [`compile_wasm_ahead`](crate::serve::compile_wasm_ahead) saved, instead of compiling it in
     /// [`ServerState::init`](crate::serve::ServerState::init).
     ///
     /// Compiling takes a lot of memory for a moment, and the allocator may keep much of it for as
@@ -145,35 +145,22 @@ impl MountConfigBuilder {
     /// system, and the server starts at once when the file is there already.
     ///
     /// The file fits only the wasm it was compiled from, the version of wasmtime, and a CPU with
-    /// the features of the one it was compiled on. When it doesn't fit, or there's none, the server
-    /// logs a warning and compiles the wasm. So save it anew with each build, on the machine the
-    /// server runs on, and give each mounted app a file of its own.
+    /// the features of the one it was compiled on. When it doesn't fit, or there's none,
+    /// `compile_wasm_ahead` saves it anew. Without that call, the server logs a warning and
+    /// compiles the wasm. Give each mounted app a file of its own.
     ///
     /// The file holds machine code the server runs: keep it where only the server's user can
     /// write.
     ///
     /// ```no_run
-    /// use std::process::Command;
-    /// use vertigo_cli::serve::{MountConfigBuilder, ServerState};
+    /// use vertigo_cli::serve::{MountConfigBuilder, ServerState, compile_wasm_ahead};
     ///
     /// let mount_config = MountConfigBuilder::new("/", "./build")
     ///     .compiled_wasm("./cache/app.cwasm")
     ///     .build()
     ///     .unwrap();
     ///
-    /// // The same binary, started below to only compile the wasm
-    /// if std::env::args().nth(1).as_deref() == Some("compile-wasm") {
-    ///     std::fs::create_dir_all("./cache").unwrap();
-    ///     mount_config.save_compiled_wasm("./cache/app.cwasm").unwrap();
-    ///     return;
-    /// }
-    ///
-    /// let this_binary = std::env::current_exe().unwrap();
-    /// let status = Command::new(this_binary).arg("compile-wasm").status().unwrap();
-    /// if !status.success() {
-    ///     eprintln!("Compiling the wasm ahead failed ({status}), the server will compile it");
-    /// }
-    ///
+    /// compile_wasm_ahead([&mount_config]);
     /// ServerState::init(&mount_config).unwrap();
     /// ```
     pub fn compiled_wasm(mut self, path: impl Into<PathBuf>) -> Self {
@@ -298,11 +285,13 @@ impl MountConfig {
     }
 
     /// Compiles the build's wasm and saves the result in the file `path`, for
-    /// [`MountConfigBuilder::compiled_wasm`], where the example is. The directory has to exist.
+    /// [`MountConfigBuilder::compiled_wasm`]. The directory has to exist.
     ///
-    /// Call it in a process that ends soon after, so that what the compiler took goes back to the
-    /// system. The server has to be built with the same version of vertigo-cli and wasmtime, which
-    /// the same binary always is.
+    /// [`compile_wasm_ahead`](crate::serve::compile_wasm_ahead) does it as the server starts. This
+    /// one is for doing it at another time, f. ex. in a step of the deployment. Call it on the
+    /// machine the server runs on, in a process that ends soon after, so that what the compiler
+    /// took goes back to the system. The server has to be built with the same version of
+    /// vertigo-cli and wasmtime, which the same binary always is.
     pub fn save_compiled_wasm(&self, path: impl AsRef<Path>) -> Result<(), ErrorCode> {
         compiled_wasm::save(self, path.as_ref())
     }

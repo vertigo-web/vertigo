@@ -3,6 +3,12 @@
 <!-- markdownlint-disable-next-line first-line-h1 -->
 ## Unreleased
 
+### Added
+
+* vertigo-cli: one call, `compile_wasm_ahead`, compiles the wasm of all the mounted apps into their
+  `MountConfigBuilder::compiled_wasm` files in a process of its own. Each server needed code of its
+  own for that. The fullstack template uses it. [#724]
+
 ### Performance
 
 * `render_list`, `render_list_memo`, `render_resource_list_memo` and `keyed_computed_list`: a change
@@ -10,6 +16,8 @@
   almost four times faster.
 * Changing a page with an `<svg>` is up to 8% faster, as fast as changing one without. The first
   render of a long list is 4% faster on any page.
+
+[#724]: https://github.com/vertigo-web/vertigo/issues/724
 
 ## 0.15.4 - 2026-12-31
 
