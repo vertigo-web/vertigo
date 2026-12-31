@@ -16,51 +16,51 @@ unit-tests:
 reactive-compare:
     cargo test --release -p vertigo --lib reactive_old::compare -- --nocapture --test-threads=1
 
-# All the benchmark suites (NOTE: all but the SSR one need a WebDriver on localhost:9515)
+# All the benchmark suites (they start chromedriver; E2E_WEBDRIVER=http://localhost:9515 uses a running one)
 bench: ssr-bench hydration-bench reactive-bench dom-bench frame-bench load-bench
 
 # All the suites, each against its own target/bench/<suite>/latest.json
 bench-compare: ssr-bench-compare hydration-bench-compare reactive-bench-compare dom-bench-compare frame-bench-compare load-bench-compare
 
-# Reactive graph benchmark in a browser (NOTE: WebDriver on localhost:9515 needs to be running)
+# Reactive graph benchmark in a browser
 reactive-bench:
-    cargo test --package fantoccini-tests --test reactive_bench -- --ignored --nocapture
+    cargo test --package vertigo-tests --test reactive_bench -- --ignored --nocapture
 
 # Reactive graph benchmark against an earlier run (defaults to the last)
 reactive-bench-compare baseline="target/bench/reactive/latest.json":
-    VERTIGO_REACTIVE_BENCH_BASELINE={{ quote(baseline) }} cargo test --package fantoccini-tests --test reactive_bench -- --ignored --nocapture
+    VERTIGO_REACTIVE_BENCH_BASELINE={{ quote(baseline) }} cargo test --package vertigo-tests --test reactive_bench -- --ignored --nocapture
 
-# Reactive framework end to end - graph, DOM commands, rendering (NOTE: WebDriver on localhost:9515 needs to be running)
+# Reactive framework end to end in a browser - graph, DOM commands, rendering
 dom-bench:
-    cargo test --package fantoccini-tests --test dom_bench -- --ignored --nocapture
+    cargo test --package vertigo-tests --test dom_bench -- --ignored --nocapture
 
 # End-to-end benchmark against an earlier run (defaults to the last)
 dom-bench-compare baseline="target/bench/dom/latest.json":
-    VERTIGO_DOM_BENCH_BASELINE={{ quote(baseline) }} cargo test --package fantoccini-tests --test dom_bench -- --ignored --nocapture
+    VERTIGO_DOM_BENCH_BASELINE={{ quote(baseline) }} cargo test --package vertigo-tests --test dom_bench -- --ignored --nocapture
 
-# What an animation frame costs a page, in a browser (NOTE: WebDriver on localhost:9515 needs to be running)
+# What an animation frame costs a page, in a browser
 frame-bench:
-    cargo test --package fantoccini-tests --test frame_bench -- --ignored --nocapture
+    cargo test --package vertigo-tests --test frame_bench -- --ignored --nocapture
 
 # Frame benchmark against an earlier run (defaults to the last)
 frame-bench-compare baseline="target/bench/frame/latest.json":
-    VERTIGO_FRAME_BENCH_BASELINE={{ quote(baseline) }} cargo test --package fantoccini-tests --test frame_bench -- --ignored --nocapture
+    VERTIGO_FRAME_BENCH_BASELINE={{ quote(baseline) }} cargo test --package vertigo-tests --test frame_bench -- --ignored --nocapture
 
-# Cold page loads on a throttled network and CPU, in a browser (NOTE: WebDriver on localhost:9515 needs to be running)
+# Cold page loads on a throttled network and CPU, in a browser
 load-bench:
-    cargo test --package fantoccini-tests --test load_bench -- --ignored --nocapture
+    cargo test --package vertigo-tests --test load_bench -- --ignored --nocapture
 
 # Page-load benchmark against an earlier run (defaults to the last)
 load-bench-compare baseline="target/bench/load/latest.json":
-    VERTIGO_LOAD_BENCH_BASELINE={{ quote(baseline) }} cargo test --package fantoccini-tests --test load_bench -- --ignored --nocapture
+    VERTIGO_LOAD_BENCH_BASELINE={{ quote(baseline) }} cargo test --package vertigo-tests --test load_bench -- --ignored --nocapture
 
-# Hydration benchmark in a browser (NOTE: WebDriver on localhost:9515 needs to be running)
+# Hydration benchmark in a browser
 hydration-bench:
-    cargo test --release --package fantoccini-tests --test hydration_bench -- --ignored --nocapture
+    cargo test --release --package vertigo-tests --test hydration_bench -- --ignored --nocapture
 
 # Hydration benchmark against another implementation's run (defaults to the last)
 hydration-bench-compare baseline="target/bench/hydration/latest.json":
-    VERTIGO_HYDRATION_BENCH_BASELINE={{ quote(baseline) }} cargo test --release --package fantoccini-tests --test hydration_bench -- --ignored --nocapture
+    VERTIGO_HYDRATION_BENCH_BASELINE={{ quote(baseline) }} cargo test --release --package vertigo-tests --test hydration_bench -- --ignored --nocapture
 
 # Server-side rendering benchmark, per phase (native - no browser, no WebDriver)
 ssr-bench:
@@ -68,11 +68,11 @@ ssr-bench:
     # surfaces is a problem worth seeing next to the numbers.
     # --release is load-bearing and unique to this suite: the others measure wasm inside a
     # browser, this one measures the host.
-    RUST_LOG=warn cargo test --release --package fantoccini-tests --test ssr_bench -- --ignored --nocapture
+    RUST_LOG=warn cargo test --release --package vertigo-tests --test ssr_bench -- --ignored --nocapture
 
 # SSR benchmark against an earlier run (defaults to the last)
 ssr-bench-compare baseline="target/bench/ssr/latest.json":
-    RUST_LOG=warn VERTIGO_SSR_BENCH_BASELINE={{ quote(baseline) }} cargo test --release --package fantoccini-tests --test ssr_bench -- --ignored --nocapture
+    RUST_LOG=warn VERTIGO_SSR_BENCH_BASELINE={{ quote(baseline) }} cargo test --release --package vertigo-tests --test ssr_bench -- --ignored --nocapture
 
 # Basic and demo suites in a browser (the harness starts chromedriver; E2E_WEBDRIVER=http://localhost:9515 uses a running one)
 [arg('E2E_HEADLESS', long='headed', value='0', help="Show the browser window (E2E_HEADLESS=0)")]
@@ -82,7 +82,7 @@ ssr-bench-compare baseline="target/bench/ssr/latest.json":
 e2e-tests $E2E_HEADLESS=env('E2E_HEADLESS', '1') $E2E_RELEASE=env('E2E_RELEASE', '') $E2E_WASM_OPT=env('E2E_WASM_OPT', '') $E2E_SKIP_BUILD=env('E2E_SKIP_BUILD', ''):
     # The options are exported as the E2E_* variables the harness reads. An empty one counts
     # as off, so leaving an option out is the same as not setting its variable.
-    cargo test --package fantoccini-tests --test basic --test demo -- --ignored
+    cargo test --package vertigo-tests --test basic --test demo -- --ignored
 
 # Click through every demo tab in a browser (the harness starts chromedriver; E2E_WEBDRIVER=http://localhost:9515 uses a running one)
 [arg('E2E_HEADLESS', long='headed', value='0', help="Show the browser window (E2E_HEADLESS=0)")]
@@ -90,7 +90,7 @@ e2e-tests $E2E_HEADLESS=env('E2E_HEADLESS', '1') $E2E_RELEASE=env('E2E_RELEASE',
 [arg('E2E_WASM_OPT', long='wasm-opt', value='1', help="Run wasm-opt on the apps, as a shipped build has it (E2E_WASM_OPT=1)")]
 [arg('E2E_SKIP_BUILD', long='skip-build', value='1', help="Use the last build (E2E_SKIP_BUILD=1)")]
 demo-tests $E2E_HEADLESS=env('E2E_HEADLESS', '1') $E2E_RELEASE=env('E2E_RELEASE', '') $E2E_WASM_OPT=env('E2E_WASM_OPT', '') $E2E_SKIP_BUILD=env('E2E_SKIP_BUILD', ''):
-    cargo test --package fantoccini-tests --test demo -- --ignored
+    cargo test --package vertigo-tests --test demo -- --ignored
 
 # Ci tests
 ci:

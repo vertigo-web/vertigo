@@ -1,14 +1,16 @@
 //! What the two page suites share: building the subject app as it ships, serving it, and a
-//! headless Chrome driven through the WebDriver on localhost:9515, with the DevTools protocol
-//! for what WebDriver can't do - Chrome's own counters, a throttled network and CPU, and a
-//! script that runs before the page's own.
+//! headless Chrome driven through WebDriver, with the DevTools protocol for what WebDriver can't
+//! do - Chrome's own counters, a throttled network and CPU, and a script that runs before the
+//! page's own.
 
 use std::time::{Duration, Instant};
 
-use fantoccini_tests::{Ctx, TestResult};
 use serde_json::{Value, json};
 use vertigo_cli::{BuildOpts, CommonOpts, ServeOpts, build, serve};
-use vertigo_testing::thirtyfour::{ChromiumLikeCapabilities, DesiredCapabilities, WebDriver};
+use vertigo_testing::thirtyfour::{
+    ChromeCapabilities, ChromiumLikeCapabilities, DesiredCapabilities, WebDriver,
+};
+use vertigo_tests::{Ctx, TestResult};
 
 pub const PACKAGE: &str = "vertigo-test-page-bench";
 
@@ -118,15 +120,12 @@ impl Drop for Server {
 
 /// Headless Chrome, so the device pixel ratio is 1 and no window takes the focus, in a window of
 /// a fixed size, so that runs are comparable.
-pub async fn browser(width: u32, height: u32) -> TestResult<WebDriver> {
+pub fn headless_chrome(width: u32, height: u32) -> TestResult<ChromeCapabilities> {
     let mut caps = DesiredCapabilities::chrome();
     caps.set_headless().ctx("headless Chrome")?;
     caps.add_arg(&format!("--window-size={width},{height}"))
         .ctx("window size")?;
-
-    WebDriver::new("http://localhost:9515", caps)
-        .await
-        .ctx("failed to connect to WebDriver - is chromedriver running on :9515?")
+    Ok(caps)
 }
 
 /// A command of the DevTools protocol, sent to the page through chromedriver.

@@ -1283,20 +1283,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f1f0d310082fd5de539d4f41601182241147498444a7695c520288a0cdbead6"
 
 [[package]]
-name = "fantoccini-tests"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "tokio",
- "vertigo-bench-report",
- "vertigo-cli",
- "vertigo-demo-server",
- "vertigo-test-hydration-bench",
- "vertigo-test-ssr-bench",
- "vertigo-testing",
-]
-
-[[package]]
 name = "filetime"
 version = "0.2.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4017,6 +4003,20 @@ dependencies = [
  "thirtyfour",
  "tokio",
  "vertigo-cli",
+]
+
+[[package]]
+name = "vertigo-tests"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tokio",
+ "vertigo-bench-report",
+ "vertigo-cli",
+ "vertigo-demo-server",
+ "vertigo-test-hydration-bench",
+ "vertigo-test-ssr-bench",
+ "vertigo-testing",
 ]
 
 [[package]]

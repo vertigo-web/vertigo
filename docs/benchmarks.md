@@ -12,8 +12,12 @@ Six suites, all `#[ignore]`d so an ordinary `cargo test` never runs them.
 | `just load-bench` | cold page loads on a throttled network and CPU | yes |
 
 `just bench` runs all six in that order; `just bench-compare` runs all six against the last
-run of each. The browser suites need a WebDriver on `localhost:9515` (`chromedriver
---port=9515`).
+run of each.
+
+The browser suites need Chrome. Each starts a chromedriver of its own, as the `basic` and `demo`
+suites do: the one for the installed Chrome, downloaded the first time.
+`E2E_CHROMEDRIVER=<path>` has another one started, and `E2E_WEBDRIVER=http://localhost:9515` uses
+one that is running.
 
 Every suite prints a table, writes a JSON run under `target/bench/<suite>/`, and can print a
 delta table against an earlier run. Timings are printed and never asserted - they swing
@@ -117,6 +121,24 @@ and the `median/min` check only sees what varies within a run. A run of the SSR 
 that way has come out two and a half times slower than one of the same commit on a quiet
 machine.
 
+On a CPU with fast and slow cores, keep both runs on the fast ones, as in `taskset -c 0-15 just
+dom-bench` (Linux lists them in `/sys/devices/cpu_core/cpus`). A page that lands on a slow core
+takes about twice as long, which looks like a change in the code.
+
+Up to 0.15.4 the browser suites need a WebDriver on `localhost:9515`, and from 0.14.0 to 0.15.4
+`dom-bench` measures nothing: its workloads ran in one transaction, so nothing reached the DOM
+while they were timed. To measure such a commit, run today's suites in its tree:
+
+```bash
+git worktree add --detach ../vertigo-base v0.14.5
+cp -r tests/Cargo.toml tests/lib.rs tests/*-bench ../vertigo-base/tests/
+# There, add `tests/page-bench` to the workspace members if it isn't one, and take out of the
+# suites the fields its `BuildOpts` and `ServeOpts` don't have yet (`compiled_wasm` before 0.15.4).
+(cd ../vertigo-base && VERTIGO_LOAD_BENCH_LABEL=0.14.5 \
+    cargo test --package vertigo-tests --test load_bench -- --ignored --nocapture)
+just load-bench-compare ../vertigo-base/target/bench/load/0.14.5-<ts>.json
+```
+
 Two things about `latest.json` are worth knowing, because both are deliberate:
 
 - **A run is written before it is checked, but promoted afterwards.** The timestamped
@@ -157,7 +179,7 @@ cd ../vertigo-other
 git cherry-pick <the hydration-bench commit>           # see the note below
 VERTIGO_HYDRATION_BENCH_LABEL=other \
 VERTIGO_HYDRATION_BENCH_BASELINE=<absolute path to the first run's json> \
-  cargo test --release --package fantoccini-tests --test hydration_bench -- --ignored --nocapture
+  cargo test --release --package vertigo-tests --test hydration_bench -- --ignored --nocapture
 ```
 
 **The cherry-pick is not always clean.** The commit only adds `tests/hydration-bench/`, but it
@@ -225,8 +247,8 @@ after teardown, which must be zero) and a per-variant breakdown, stored in the J
 
 `tests/page-bench/` measures what the other suites can't: what vertigo costs a page outside a
 workload loop - a frame of `Driver::on_animation_frame`, and a cold load. Both suites drive one
-small subject app and read Chrome through the DevTools protocol, which chromedriver passes on
-(`goog/cdp/execute`), from a headless Chrome on the WebDriver at `localhost:9515`.
+small subject app and read a headless Chrome through the DevTools protocol, which chromedriver
+passes on (`goog/cdp/execute`).
 
 **`frame-bench`** reads Chrome's counters of the page (`Performance.getMetrics`, in the main
 thread's CPU time) over ten windows of a second, and divides them by the frames a
@@ -256,14 +278,5 @@ the page.
 it moves when the bundle's shape does. Two runs of one commit differ by up to 4%, against 1-2%
 within a run.
 
-The suites use only what vertigo and vertigo-cli had in 0.14, so they can be copied into the
-tree of an older commit to compare with it: `tests/page-bench/`, its two `[[test]]` entries in
-`tests/Cargo.toml`, and `tests/page-bench` among the workspace members.
-
-```bash
-git worktree add --detach ../vertigo-base v0.14.5
-cp -r tests/page-bench ../vertigo-base/tests/   # and the two [[test]] entries and the member
-(cd ../vertigo-base && VERTIGO_LOAD_BENCH_LABEL=0.14.5 \
-    cargo test --package fantoccini-tests --test load_bench -- --ignored --nocapture)
-just load-bench-compare ../vertigo-base/target/bench/load/0.14.5-<ts>.json
-```
+Both came with 0.15.0. [Comparing two commits](#comparing-two-commits) says how to run them on an
+older one.

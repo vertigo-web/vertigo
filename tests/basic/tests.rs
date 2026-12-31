@@ -4,7 +4,7 @@
 //! besides the rendering. Printed, never asserted. Runs on the harness of `vertigo-testing`:
 //!
 //! ```text
-//! cargo test --package fantoccini-tests --test basic -- --ignored
+//! cargo test --package vertigo-tests --test basic -- --ignored
 //! ```
 //!
 //! The harness starts a chromedriver of its own; `E2E_WEBDRIVER=http://localhost:9515` uses a

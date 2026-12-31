@@ -1,7 +1,7 @@
 //! Runs the reactive-graph benchmark in a real browser, prints the results, and compares them
 //! against an earlier run.
 //!
-//! Requires a WebDriver on localhost:9515. Run with:
+//! Needs Chrome. Run with:
 //!
 //! ```text
 //! just reactive-bench
@@ -18,7 +18,6 @@
 
 use std::time::Duration;
 
-use fantoccini_tests::{Ctx, TestResult};
 use vertigo_bench_report::{
     Artifact, Meta, Metric, Row, Run, Suite, now_unix, parse_samples, scale,
 };
@@ -26,6 +25,7 @@ use vertigo_cli::{BuildOpts, CommonOpts, ServeOpts, build, serve};
 use vertigo_testing::thirtyfour::{
     By, DesiredCapabilities, WebDriver, error::WebDriverErrorInner, prelude::ElementQueryable,
 };
+use vertigo_tests::{Ctx, TestResult, with_chrome};
 
 /// Must differ from `dom_bench` (5557): cargo may run the test binaries concurrently.
 const PORT: u16 = 5556;
@@ -169,29 +169,30 @@ async fn reactive_bench() -> TestResult {
 
     tokio::time::sleep(Duration::from_secs(1)).await;
 
-    let client = WebDriver::new("http://localhost:9515", DesiredCapabilities::chrome())
-        .await
-        .ctx("failed to connect to WebDriver - is chromedriver running on :9515?")?;
-
     // The app reads `?scale=` and multiplies every workload's iteration count by it, which is
     // how a run is made long enough to be readable on a slow machine or short enough to iterate
     // on. Passed through the URL rather than the environment because the app is in the browser.
     let site_url = format!("http://127.0.0.1:{PORT}/?scale={}", scale());
-    println!("Opening {site_url}");
-    client.goto(site_url.as_str()).await.ctx("goto failed")?;
 
-    println!("Waiting for the benchmark to finish (timeout {RUN_TIMEOUT:?})");
-    wait_for_done(&client, RUN_TIMEOUT).await;
+    let (report, user_agent, total_ms) =
+        with_chrome(DesiredCapabilities::chrome(), async |client| {
+            println!("Opening {site_url}");
+            client.goto(site_url.as_str()).await.ctx("goto failed")?;
 
-    let report = text_of(&client, "bench-report")
-        .await
-        .ctx("#bench-report missing")?;
-    let user_agent = text_of(&client, "bench-ua").await.unwrap_or_default();
-    let total_ms = text_of(&client, "bench-total-ms").await.unwrap_or_default();
+            println!("Waiting for the benchmark to finish (timeout {RUN_TIMEOUT:?})");
+            wait_for_done(client, RUN_TIMEOUT).await;
+
+            let report = text_of(client, "bench-report")
+                .await
+                .ctx("#bench-report missing")?;
+            let user_agent = text_of(client, "bench-ua").await.unwrap_or_default();
+            let total_ms = text_of(client, "bench-total-ms").await.unwrap_or_default();
+            Ok((report, user_agent, total_ms))
+        })
+        .await?;
 
     let rows = parse_report(&report);
 
-    client.quit().await.ctx("close failed")?;
     sender.send(1).ok();
     tokio::time::sleep(Duration::from_secs(1)).await;
 
