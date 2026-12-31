@@ -1,6 +1,6 @@
 //! Measures hydration in a real browser, and compares one implementation against another.
 //!
-//! Requires a WebDriver on localhost:9515. Run with:
+//! Needs Chrome. Run with:
 //!
 //! ```text
 //! just hydration-bench
@@ -65,7 +65,6 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
-use fantoccini_tests::{Ctx, TestResult};
 use tokio::sync::oneshot;
 use vertigo_bench_report::{Artifact, Meta, Metric, Row, Run, Suite, now_unix};
 use vertigo_cli::{
@@ -74,6 +73,7 @@ use vertigo_cli::{
 };
 use vertigo_test_hydration_bench::{SENTINEL_ID, route::Route};
 use vertigo_testing::thirtyfour::{DesiredCapabilities, WebDriver};
+use vertigo_tests::{Ctx, TestResult, with_chrome};
 
 const SUITE: Suite = Suite {
     kind: "vertigo-hydration-bench",
@@ -273,39 +273,40 @@ async fn hydration_bench() -> TestResult {
     }
     tokio::time::sleep(Duration::from_secs(2)).await;
 
-    let client = WebDriver::new("http://localhost:9515", DesiredCapabilities::chrome())
-        .await
-        .ctx("failed to connect to WebDriver - is chromedriver running on :9515?")?;
-
-    let user_agent = client
-        .execute("return window.navigator.userAgent;", Vec::new())
-        .await
-        .ok()
-        .and_then(|ret| ret.json().as_str().map(ToString::to_string))
-        .unwrap_or_default();
-
     let targets = targets();
-    println!(
-        "Loading {} pages, {WARMUP} warmup + {samples} timed each",
-        targets.len()
-    );
 
-    let mut collected: BTreeMap<String, Vec<Sample>> = BTreeMap::new();
+    let (user_agent, collected) = with_chrome(DesiredCapabilities::chrome(), async |client| {
+        let user_agent = client
+            .execute("return window.navigator.userAgent;", Vec::new())
+            .await
+            .ok()
+            .and_then(|ret| ret.json().as_str().map(ToString::to_string))
+            .unwrap_or_default();
 
-    // Round-robin over every row rather than finishing one row at a time, so background load
-    // and thermal drift are spread evenly instead of landing on whichever page happened to
-    // run while something else was busy.
-    for pass in 0..(WARMUP + samples) {
-        for (server, route) in &targets {
-            let sample = load_once(&client, server, route).await?;
+        println!(
+            "Loading {} pages, {WARMUP} warmup + {samples} timed each",
+            targets.len()
+        );
 
-            if pass >= WARMUP {
-                collected.entry(server.key(route)).or_default().push(sample);
+        let mut collected: BTreeMap<String, Vec<Sample>> = BTreeMap::new();
+
+        // Round-robin over every row rather than finishing one row at a time, so background load
+        // and thermal drift are spread evenly instead of landing on whichever page happened to
+        // run while something else was busy.
+        for pass in 0..(WARMUP + samples) {
+            for (server, route) in &targets {
+                let sample = load_once(client, server, route).await?;
+
+                if pass >= WARMUP {
+                    collected.entry(server.key(route)).or_default().push(sample);
+                }
             }
         }
-    }
 
-    client.quit().await.ctx("closing the browser failed")?;
+        Ok((user_agent, collected))
+    })
+    .await?;
+
     for stopper in stoppers {
         stopper.send(1).ok();
     }

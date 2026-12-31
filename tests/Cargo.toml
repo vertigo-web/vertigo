@@ -1,13 +1,18 @@
 [package]
-name = "fantoccini-tests"
+name = "vertigo-tests"
 version = "0.1.0"
 authors = ["Michał Pokrywka <wolfmoon@o2.pl>"]
 edition = "2024"
 publish = false
 
 [lib]
-name = "fantoccini_tests"
+name = "vertigo_tests"
 path = "lib.rs"
+
+[dependencies]
+# The thirtyfour harness the `basic` and `demo` suites run on. The benchmark suites take from it
+# only its thirtyfour, and where to find a chromedriver.
+vertigo-testing = { path = "../crates/vertigo-testing" }
 
 [dev-dependencies]
 # The table, the JSON file and the baseline comparison, shared by all the benchmark suites so
@@ -23,9 +28,6 @@ vertigo-test-ssr-bench = { path = "ssr-bench" }
 vertigo-test-hydration-bench = { path = "hydration-bench" }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }
-# The thirtyfour harness the `basic` and `demo` suites run on. The benchmark suites take only
-# its re-exported thirtyfour, for a session on the WebDriver at :9515.
-vertigo-testing = { path = "../crates/vertigo-testing" }
 
 [[test]]
 name = "basic"

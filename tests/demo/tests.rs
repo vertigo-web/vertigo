@@ -1,7 +1,7 @@
 //! Walks the demo app in a real browser: every tab, every control that is safe to press.
 //!
 //! ```text
-//! cargo test --package fantoccini-tests --test demo -- --ignored
+//! cargo test --package vertigo-tests --test demo -- --ignored
 //! ```
 //!
 //! or `just demo-tests`. The harness of `vertigo-testing` starts a chromedriver of its own;

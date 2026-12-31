@@ -47,7 +47,7 @@ pub use run::{Row, Run};
 pub use stats::{Stats, micros};
 pub use suite::{Metric, Suite};
 
-/// Same type as `fantoccini_tests::TestResult`, spelled out here so this crate does not have
+/// Same type as `vertigo_tests::TestResult`, spelled out here so this crate does not have
 /// to depend on the test harness that uses it.
 pub type BenchResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 

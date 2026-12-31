@@ -1,6 +1,6 @@
 //! What an animation frame costs a page's main thread, WASM in a real browser.
 //!
-//! Requires a WebDriver on localhost:9515. Run with:
+//! Needs Chrome. Run with:
 //!
 //! ```text
 //! just frame-bench
@@ -26,10 +26,10 @@ mod common;
 
 use std::{collections::BTreeMap, time::Duration};
 
-use fantoccini_tests::{Ctx, TestResult};
 use serde_json::json;
 use vertigo_bench_report::{Artifact, Meta, Metric, Row, Run, Suite, now_unix};
 use vertigo_testing::thirtyfour::WebDriver;
+use vertigo_tests::{Ctx, TestResult, with_chrome};
 
 /// Must differ from the other suites' ports: cargo may run the test binaries concurrently.
 const PORT: u16 = 5563;
@@ -122,12 +122,12 @@ async fn frame_bench() -> TestResult {
     println!("Spawning vertigo serve on port {PORT}");
     let server = common::Server::start(DEST_DIR, PORT, false, false).await?;
 
-    let driver = common::browser(1280, 800).await?;
-    let measured = measure(&driver).await;
-    let user_agent = common::user_agent(&driver).await.unwrap_or_default();
-    driver.quit().await.ctx("closing the browser")?;
+    let (pages, user_agent) = with_chrome(common::headless_chrome(1280, 800)?, async |driver| {
+        let pages = measure(driver).await?;
+        Ok((pages, common::user_agent(driver).await.unwrap_or_default()))
+    })
+    .await?;
     drop(server);
-    let pages = measured?;
 
     // --- the report ---------------------------------------------------------
 

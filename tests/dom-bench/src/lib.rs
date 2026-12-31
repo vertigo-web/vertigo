@@ -14,8 +14,12 @@
 //! generation, serialization, the wasm to JS call, and the real `createElement` /
 //! `insertBefore` / `setAttribute` calls, before it returns. Browser *layout* is still
 //! deferred, which is what the `-layout` workload variant exists to expose.
+//!
+//! That holds for a `set` outside of any transaction, and an event from the browser is one, a step
+//! of async code included. So the workloads don't run in the task that goes through them, see
+//! [`after_transaction`].
 
-use vertigo::{DomElement, DomNode, Value, dom, get_driver, main};
+use vertigo::{DomElement, DomNode, DropResource, Value, dev::FutureBox, dom, get_driver, main};
 
 mod scenes;
 mod stage;
@@ -96,7 +100,7 @@ fn spawn_run(state: Value<State>) {
             // hundreds of milliseconds of blocking work.
             driver.sleep(0).await;
 
-            rows.push(run_one(workload, scale, opts));
+            rows.push(after_transaction(move || run_one(workload, scale, opts)).await);
         }
 
         state.set(State::Finished {
@@ -105,6 +109,24 @@ fn spawn_run(state: Value<State>) {
             user_agent: user_agent(),
         });
     });
+}
+
+/// Runs `work` as soon as the transaction this is called in has ended, and returns its result.
+///
+/// Each step of a task is one transaction: whatever it writes spreads and reaches the DOM once, at
+/// its end. A workload run there would have its thousands of writes cost one propagation, after the
+/// clock was read, and count no command at all. A `when_connect` closure runs once the transaction
+/// is over, so there each write propagates and flushes on its own, before `set` returns.
+async fn after_transaction<T: 'static>(work: impl Fn() -> T + 'static) -> T {
+    let (sender, result) = FutureBox::new();
+
+    let connected = Value::with_connect((), move |_| {
+        sender.publish(work());
+        DropResource::new(|| {})
+    });
+    let _watched = connected.subscribe(|_| {});
+
+    result.await
 }
 
 /// Everything comes out of one `Value<State>` through one `render_value`: a single `set`

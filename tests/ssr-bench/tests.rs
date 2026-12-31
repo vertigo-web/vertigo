@@ -33,7 +33,6 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use fantoccini_tests::{Ctx, TestResult};
 use vertigo_bench_report::{
     Artifact, Meta, Metric, Row, Run, Stats, Suite, body_hash, micros, now_unix,
 };
@@ -42,6 +41,7 @@ use vertigo_cli::{
     serve::{MountConfigBuilder, ServerState},
 };
 use vertigo_test_ssr_bench::{route::Route, shapes};
+use vertigo_tests::{Ctx, TestResult};
 
 const SUITE: Suite = Suite {
     kind: "vertigo-ssr-bench",

@@ -1,6 +1,6 @@
 //! Cold loads of a page on a throttled network and CPU, WASM in a real browser.
 //!
-//! Requires a WebDriver on localhost:9515. Run with:
+//! Needs Chrome. Run with:
 //!
 //! ```text
 //! just load-bench
@@ -36,10 +36,10 @@ mod common;
 
 use std::time::Duration;
 
-use fantoccini_tests::{Ctx, TestResult};
 use serde_json::json;
 use vertigo_bench_report::{Artifact, Meta, Metric, Row, Run, Suite, now_unix};
 use vertigo_testing::thirtyfour::WebDriver;
+use vertigo_tests::{Ctx, TestResult, with_chrome};
 
 /// Must differ from the other suites' ports, and from each other: a server keeps its port until
 /// the process ends.
@@ -159,11 +159,14 @@ async fn load_bench() -> TestResult {
     println!("Building {}", common::PACKAGE);
     common::build_app(DEST_DIR, true)?;
 
-    let driver = common::browser(VIEWPORT.0, VIEWPORT.1).await?;
-    let measured = measure(&driver).await;
-    let user_agent = common::user_agent(&driver).await.unwrap_or_default();
-    driver.quit().await.ctx("closing the browser")?;
-    let rows = measured?;
+    let (rows, user_agent) = with_chrome(
+        common::headless_chrome(VIEWPORT.0, VIEWPORT.1)?,
+        async |driver| {
+            let rows = measure(driver).await?;
+            Ok((rows, common::user_agent(driver).await.unwrap_or_default()))
+        },
+    )
+    .await?;
 
     // --- the report ---------------------------------------------------------
 
