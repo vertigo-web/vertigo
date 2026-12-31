@@ -17,6 +17,7 @@ mod vertigo_handler;
 mod vertigo_install;
 mod wasm;
 
+pub use compiled_wasm::compile_wasm_ahead;
 pub use mount_path::{MountConfig, MountConfigBuilder};
 pub(crate) use precompress::{brotli_compress, save_precompressed};
 pub use request_headers::RequestHeaders;
