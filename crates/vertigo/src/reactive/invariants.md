@@ -118,6 +118,9 @@ Drop the last handle of a node, and the node is removed.
 
 A dirty node is ready when none of its parents are still dirty.
 Children are marked dirty only when a parent’s value changed.
+The library has one exception: a compute may mark a node below it itself (`mark_stale`), and
+then its own value need not change. That is how a keyed list refreshes only the rows whose item
+changed, and not every row on each change of the list.
 If a compute reads a parent that is still stale, that parent is refreshed first.
 If dirty nodes remain and none are ready, or a node is refreshed while it is already
 refreshing, there is a cycle, and the program panics.

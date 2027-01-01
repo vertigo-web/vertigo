@@ -1,4 +1,8 @@
-use std::{cell::RefCell, ops::Add, rc::Rc};
+use std::{
+    cell::RefCell,
+    ops::Add,
+    rc::{Rc, Weak},
+};
 
 use super::{
     Context, DropResource, Graph, GraphId, ToComputed, Value,
@@ -14,6 +18,17 @@ struct ComputedInner<T: Clone + PartialEq + 'static> {
     node: Node,
     compute: Box<dyn Fn(&Context) -> T>,
     value: RefCell<Option<T>>,
+}
+
+/// A handle of a [`Computed`] that doesn't keep it alive.
+pub(crate) struct WeakComputed<T: Clone + PartialEq + 'static> {
+    inner: Weak<ComputedInner<T>>,
+}
+
+impl<T: Clone + PartialEq + 'static> WeakComputed<T> {
+    pub(crate) fn upgrade(&self) -> Option<Computed<T>> {
+        self.inner.upgrade().map(|inner| Computed { inner })
+    }
 }
 
 struct SubscribeInner {
@@ -155,6 +170,29 @@ impl<T: Clone + PartialEq + 'static> Computed<T> {
             .graph
             .register_connect(new_computed.inner.node.id, Rc::new(create));
         new_computed
+    }
+
+    pub(crate) fn downgrade(&self) -> WeakComputed<T> {
+        WeakComputed {
+            inner: Rc::downgrade(&self.inner),
+        }
+    }
+
+    /// Whether this one has been read so far.
+    pub(crate) fn has_value(&self) -> bool {
+        self.inner.value.borrow().is_some()
+    }
+
+    /// Has this one refreshed in the running wave, though the parent that calls it doesn't change.
+    ///
+    /// For a computed with many children that knows which of them its change is for: the others
+    /// aren't refreshed just to find that nothing changed. It may only be called from the compute
+    /// of an ancestor, so that a read of this one runs that compute first. See the invariants, 6.
+    pub(crate) fn mark_stale(&self) {
+        // One that hasn't been read has nothing out of date, and will read what is current.
+        if self.has_value() {
+            self.inner.node.graph.mark_stale(self.inner.node.id);
+        }
     }
 
     /// Whether a computed or a subscription reads this one now.

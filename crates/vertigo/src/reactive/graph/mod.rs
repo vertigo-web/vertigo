@@ -101,6 +101,8 @@ pub(crate) struct GraphInner {
     watch: Watch,
     hooks: Hooks,
     logger: Logger,
+    /// How many nodes `mark_stale` has marked so far, for `ensure_fresh` to tell that one was.
+    marked: Cell<u64>,
     /// Buffers for `parents_changed`, which recurses and so needs one per level.
     parent_scratch: RefCell<Vec<Vec<NodeId>>>,
     /// How many nodes `parents_changed` has walked. Pins the cost of a pull - see
@@ -135,6 +137,7 @@ impl Graph {
                 watch: Watch::new(),
                 hooks: Hooks::new(),
                 logger: Logger::new(),
+                marked: Cell::new(0),
                 parent_scratch: RefCell::new(Vec::new()),
                 #[cfg(test)]
                 parent_walks: Cell::new(0),
@@ -227,6 +230,12 @@ impl GraphInner {
         self.dirty.enqueue(id, &self.edges);
     }
 
+    /// See `Computed::mark_stale`.
+    pub(crate) fn mark_stale(&self, id: NodeId) {
+        self.marked.set(self.marked.get().wrapping_add(1));
+        self.enqueue(id);
+    }
+
     pub(crate) fn register_connect(&self, id: NodeId, connect: Rc<dyn Fn() -> DropResource>) {
         self.watch.register(id, connect, self.edges.is_watched(id));
         self.flush_watch_if_idle();
@@ -288,7 +297,13 @@ impl GraphInner {
         if !self.edges.has_parents(id) {
             return false;
         }
+        let marked = self.marked.get();
         if self.parents_changed(id) {
+            return self.refresh_now(id);
+        }
+        // An ancestor that didn't change may still have marked this very node as it ran. Asked
+        // only if any was marked: the lookup is one more for each node a wave finds fresh.
+        if self.marked.get() != marked && self.dirty.contains(id) {
             return self.refresh_now(id);
         }
         self.dirty.finish(id, false);

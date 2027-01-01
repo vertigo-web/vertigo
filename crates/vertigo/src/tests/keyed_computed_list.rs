@@ -447,12 +447,13 @@ impl PartialEq for Counted {
     }
 }
 
-/// Build a list of `rows` rows, observe every row the way a rendered list does, then
-/// change a single row and report how many item clones that update cost.
-fn clones_for_one_row_update(rows: u32) -> usize {
+/// Build a list of `rows` rows and report how many item clones it costs to change one row, and to
+/// add one. `observe_rows` - whether each row is observed the way a rendered list does, or the
+/// list alone.
+fn clones_for_updates(rows: u32, observe_rows: bool) -> (usize, usize) {
     let clones = Rc::new(Cell::new(0));
 
-    let build = |first_value: u32| {
+    let build = |rows: u32, first_value: u32| {
         (0..rows)
             .map(|id| Counted {
                 id,
@@ -462,30 +463,34 @@ fn clones_for_one_row_update(rows: u32) -> usize {
             .collect::<Vec<_>>()
     };
 
-    let source = Value::new(build(0));
+    let source = Value::new(build(rows, 0));
     let list = keyed_computed_list(source.to_computed(), |item| item.id);
 
-    // Observe the same way a rendered list does: the list itself, plus every row.
-    let _row_subscriptions = transaction(|ctx| list.get(ctx))
+    let row_subscriptions = transaction(|ctx| list.get(ctx))
         .into_iter()
+        .filter(|_| observe_rows)
         .map(|item| item.value.subscribe(|_| {}))
         .collect::<Vec<_>>();
     let _list_subscription = list.subscribe(|_| {});
 
     clones.set(0);
-    source.set(build(1));
-    clones.get()
+    source.set(build(rows, 1));
+    let changed = clones.replace(0);
+    source.set(build(rows + 1, 1));
+    let added = clones.get();
+
+    drop(row_subscriptions);
+    (changed, added)
 }
 
 /// Changing one row must cost work proportional to the list, not to its square.
 ///
-/// Every row's `Computed` reads the shared key->value map, and `Computed::get` hands
-/// back a clone of the cached value - so if that map is not behind an `Rc`, each of
-/// the n rows copies all n items on every update.
+/// `Computed::get` hands back a clone of the cached value, so if a row read anything that owns
+/// the items, each of the n rows would copy all n of them on every update.
 #[test]
 fn one_row_update_scales_linearly() {
-    let small = clones_for_one_row_update(20);
-    let large = clones_for_one_row_update(80);
+    let (small, _) = clones_for_updates(20, true);
+    let (large, _) = clones_for_updates(80, true);
 
     assert!(
         large < small * 6,
@@ -494,13 +499,31 @@ fn one_row_update_scales_linearly() {
     );
 }
 
+/// A row whose item is the same as before isn't even refreshed.
+///
+/// `unchanged_rows_do_not_notify` can't tell: a row refreshed for nothing is quiet too, thanks to
+/// the equality cutoff, but it has looked its item up and copied it. That was three quarters of
+/// the cost of adding one row to five hundred. So what observing the rows adds to an update has to
+/// be the same however long the list is.
+#[test]
+fn unchanged_rows_are_not_refreshed() {
+    let added_by_rows = |rows: u32| {
+        let (changed, added) = clones_for_updates(rows, true);
+        let (changed_alone, added_alone) = clones_for_updates(rows, false);
+        (changed - changed_alone, added - added_alone)
+    };
+
+    let (changed, added) = added_by_rows(10);
+
+    assert!(changed > 0, "the row that changed is refreshed");
+    assert_eq!(added, 0, "no row changes when another one is added");
+    assert_eq!((changed, added), added_by_rows(100));
+}
+
 /// A row that outlives its key keeps its own last value, and nothing else.
 ///
-/// Rows share one `Rc` to the key-value map while they are live, which is what keeps a read
-/// down to a single item clone. A row whose key has left cannot share it any more - the map
-/// has moved on - so it has to let go of the map rather than pin every item that was in the
-/// list when it was last seen. The counts below are for the *same* stale row in a ten-row and
-/// a hundred-row list: if they differ, the row is holding the list.
+/// The counts below are for the *same* stale row in a ten-row and a hundred-row list: if they
+/// differ, the row is holding the list.
 #[test]
 fn a_stale_row_does_not_pin_the_rest_of_the_list() {
     #[derive(Clone, Debug)]
@@ -534,7 +557,6 @@ fn a_stale_row_does_not_pin_the_rest_of_the_list() {
 
         source.set(Vec::new());
 
-        // Reading a departed key is what tells the row its key is gone.
         transaction(|ctx| {
             assert_eq!(stale.get(ctx).id, 3);
         });
@@ -550,6 +572,124 @@ fn a_stale_row_does_not_pin_the_rest_of_the_list() {
         "a stale row retained {small} items out of 10 and {large} out of 100, \
          so it is holding on to the list rather than to its own value"
     );
+}
+
+/// Emptying a list frees its rows at once, their keys too, rather than when it next changes.
+#[test]
+fn a_row_nobody_has_is_forgotten() {
+    #[derive(Clone, PartialEq, Eq, Hash)]
+    struct Key(u32, Rc<()>);
+
+    let alive = Rc::new(());
+    let source = Value::new(
+        (0..10)
+            .map(|id| Key(id, alive.clone()))
+            .collect::<Vec<Key>>(),
+    );
+    let list = keyed_computed_list(source.to_computed(), |item| item.clone());
+
+    // Each row is observed for as long as it's in the list, as rendered rows are.
+    let _observed = list.subscribe({
+        let rows = ValueMut::new(Vec::new());
+        move |list| {
+            rows.set(
+                list.into_iter()
+                    .map(|row| row.value.subscribe(|_| {}))
+                    .collect(),
+            );
+        }
+    });
+    assert!(Rc::strong_count(&alive) > 10);
+
+    source.set(Vec::new());
+    assert_eq!(Rc::strong_count(&alive), 1);
+}
+
+/// Rows read the list, and the list knows its rows: that must not keep either alive.
+#[test]
+fn a_list_nobody_has_is_freed() {
+    let alive = Rc::new(());
+    {
+        let source = Value::new(vec![(1, alive.clone()), (2, alive.clone())]);
+        let list = keyed_computed_list(source.to_computed(), |item| item.0);
+        let rows = transaction(|ctx| {
+            let rows = list.get(ctx);
+            rows.iter().for_each(|row| drop(row.value.get(ctx)));
+            rows
+        });
+        source.set(vec![(2, alive.clone()), (3, alive.clone())]);
+        assert_eq!(rows.len(), 2);
+    }
+    assert_eq!(Rc::strong_count(&alive), 1);
+}
+
+/// A computed that another source has woken may read a row before the list has run in that wave.
+/// The read has to bring the list up to date first, and the row with it.
+#[test]
+fn a_row_read_before_the_list_has_run_is_current() {
+    for other_first in [true, false] {
+        let other = Value::new(0);
+        let source = Value::new(vec![bob(), frank(20)]);
+        let list = keyed_computed_list(source.to_computed(), |item| item.id);
+        let row = transaction(|ctx| list.get(ctx)[1].value.clone());
+
+        let joined = Computed::from({
+            let other = other.clone();
+            move |ctx| (other.get(ctx), row.get(ctx).age)
+        });
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let _sub = joined.subscribe({
+            let seen = seen.clone();
+            move |value| seen.borrow_mut().push(value)
+        });
+        let _list_sub = list.subscribe(|_| {});
+
+        for step in 1..3 {
+            transaction(|_| {
+                if other_first {
+                    other.set(step);
+                }
+                // The order changes too, so the list doesn't stop at its first node.
+                source.set(match step {
+                    1 => vec![frank(21), bob()],
+                    _ => vec![bob(), frank(22)],
+                });
+                if !other_first {
+                    other.set(step);
+                }
+            });
+        }
+
+        // Once per wave, and never one new value with one old.
+        assert_eq!(
+            *seen.borrow(),
+            vec![(0, 20), (1, 21), (2, 22)],
+            "other_first: {other_first}"
+        );
+    }
+}
+
+/// Someone who keeps a row across its key's absence sees what the key comes back with, and
+/// everything after that.
+#[test]
+fn a_kept_row_follows_its_key_when_it_returns() {
+    let source = Value::new(vec![frank(20), bob()]);
+    let list = keyed_computed_list(source.to_computed(), |item| item.id);
+    let _list_sub = list.clone().subscribe(|_| {});
+
+    let row = transaction(|ctx| list.get(ctx)[0].value.clone());
+    let ages = Rc::new(RefCell::new(Vec::new()));
+    let _sub = row.subscribe({
+        let ages = ages.clone();
+        move |person| ages.borrow_mut().push(person.age)
+    });
+
+    source.set(vec![bob()]);
+    source.set(vec![bob(), frank(21)]);
+    source.set(vec![bob(), frank(22)]);
+
+    assert_eq!(*ages.borrow(), vec![20, 21, 22]);
 }
 
 /// Counts what a keyed list actually does to its keys: how often it hashes one, and how
@@ -646,27 +786,24 @@ fn key_work_for_one_row_update(rows: u32) -> (usize, usize) {
 /// that is only being *read* - one row's value changed, membership and order did not - so
 /// each unit of it is paid by every row of every list on every update.
 ///
-/// Measured at 100 rows: 302 hashes and 601 key clones, against 919 and 1201 for the version
-/// that rebuilt three indexes and two caches on every pass. The budgets below sit above those
-/// figures with room for a small change and well under room for a doubling. If this fails,
-/// something started rebuilding an index again.
+/// Measured at 100 rows: 100 hashes and 302 key clones, against 302 and 601 for the version whose
+/// rows looked themselves up in a shared map. One more of either per row is over the budget. If
+/// this fails, something started building an index again, or refreshing rows that didn't change.
 #[test]
 fn one_row_update_stays_within_its_key_budget() {
-    const ROWS: u32 = 100;
-    const HASHES_PER_ROW: usize = 4;
-    const CLONES_PER_ROW: usize = 7;
+    const ROWS: usize = 100;
+    const HASHES: usize = 2 * ROWS;
+    const CLONES: usize = 4 * ROWS;
 
-    let (hashes, clones) = key_work_for_one_row_update(ROWS);
+    let (hashes, clones) = key_work_for_one_row_update(ROWS as u32);
 
     assert!(
-        hashes <= ROWS as usize * HASHES_PER_ROW,
-        "one update of {ROWS} rows hashed a key {hashes} times, budget is {}",
-        ROWS as usize * HASHES_PER_ROW
+        hashes < HASHES,
+        "one update of {ROWS} rows hashed a key {hashes} times, which has to be under {HASHES}"
     );
     assert!(
-        clones <= ROWS as usize * CLONES_PER_ROW,
-        "one update of {ROWS} rows cloned a key {clones} times, budget is {}",
-        ROWS as usize * CLONES_PER_ROW
+        clones < CLONES,
+        "one update of {ROWS} rows cloned a key {clones} times, which has to be under {CLONES}"
     );
 }
 
@@ -984,11 +1121,9 @@ fn removing_a_row_does_not_report_a_read_after_removal() {
 ///
 /// This is the demo's List tab in miniature, and the three things it needs are all load
 /// bearing: the source is a `Computed<Vec<Computed<T>>>` keyed on `Computed::id()`, a second
-/// subscriber is live on the same source, and a row is removed. The departing row's `Computed`
-/// is a child of the shared key->value map, so the graph refreshes it as part of the very
-/// update that removes it - before the outer list has run and dropped the row's observer. That
-/// refresh finds the key gone, which is the ordinary course of a removal and not a mistake
-/// anyone can avoid.
+/// subscriber is live on the same source, and a row is removed. The list finds the key gone
+/// before whoever renders it has dropped the row's observer, which is the ordinary course of a
+/// removal and not a mistake anyone can avoid.
 #[test]
 fn removing_a_row_with_hand_rolled_observers_is_quiet() {
     fn item(text: &str) -> (Value<String>, Computed<String>) {
@@ -1052,8 +1187,8 @@ fn removing_a_row_with_hand_rolled_observers_is_quiet() {
 /// A row that is still being read as the list moves on without it is still reported.
 ///
 /// The counterpart to the test above: silencing the removal must not silence the thing the
-/// message exists for. A row only recomputes when the shared map changes, so "later" means a
-/// further update to the list - by which point holding this row really is the caller's doing.
+/// message exists for. It's the list that reports it, so "later" means a further update to the
+/// list - by which point holding this row really is the caller's doing.
 #[test]
 fn a_row_read_after_the_list_moves_on_is_reported() {
     let source = Value::new(vec![bob(), frank(30)]);
@@ -1061,9 +1196,8 @@ fn a_row_read_after_the_list_moves_on_is_reported() {
 
     let stale = transaction(|ctx| list.get(ctx)[0].value.clone());
 
-    source.set(vec![frank(30)]);
-
     let removal = log_capture::errors_during(|| {
+        source.set(vec![frank(30)]);
         transaction(|ctx| {
             assert_eq!(stale.get(ctx), bob());
         });
@@ -1108,8 +1242,8 @@ fn a_returning_key_is_not_still_marked_departed() {
     });
 
     // Gone again: this is a fresh departure, so it is quiet again rather than reported.
-    source.set(Vec::new());
     let errors = log_capture::errors_during(|| {
+        source.set(Vec::new());
         transaction(|ctx| {
             assert_eq!(row.get(ctx), bob());
         });

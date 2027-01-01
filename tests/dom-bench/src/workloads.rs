@@ -48,12 +48,20 @@
 //! flush-min                       4.6 us         1
 //! ```
 //!
-//! One variable per table. Five earlier changes are worth their own note rather than extra
-//! columns here, because a table whose columns differ in more than one thing invites being
-//! read as a comparison it is not:
+//! One variable per table. Six changes are worth their own note rather than extra columns
+//! here, because a table whose columns differ in more than one thing invites being read as a
+//! comparison it is not:
 //!
-//! - **Cheaper elements** (CHANGELOG 0.13.0) is the most recent, and the only figure it moves
-//!   is `list-mount-unmount`, 5960us to 5550us - because it is the only workload here that
+//! - **Rows refreshed by name** (CHANGELOG after 0.15.4) is the only one of them that came after
+//!   the table, so the figures there are without it. Every row used to be refreshed whenever a
+//!   key joined or left the list, since they all read one map of the items; now the list
+//!   refreshes only those whose item changed. Measured on 2026-12-31 (Chrome 159) in turns with
+//!   the version before it: `list-append-remove` and `list-middle-remove-reinsert` 138us to
+//!   35us, `list-append-remove-small` 28us to 17us, `editor-block-insert-delete` 86us to 22us,
+//!   and nothing else moved. 0.12, whose rows weren't nodes of the graph at all, took 59us and
+//!   30us for the first and the last.
+//! - **Cheaper elements** (CHANGELOG 0.13.0) came just before the table, and the only figure it
+//!   moves is `list-mount-unmount`, 5960us to 5550us - because it is the only workload here that
 //!   builds elements rather than updating ones that already exist. A `<td class="col-md-1"/>`
 //!   used to cost two heap allocations and now costs one, the same as any other attribute: a
 //!   literal was being copied onto the heap on its way to the DOM, and every element carried
@@ -110,13 +118,12 @@
 //!   operates on a tree that already exists, which is the right emphasis for a reactive
 //!   framework but means a change to what an element *costs to build* shows up in one row
 //!   and nowhere else. When that is what moved, js-framework-benchmark is the better witness.
-//! - **One-row list edits still scale with the list, at about half the slope.** Appending one
-//!   row emits the same 28 commands whether the list holds 50 rows or 500, yet costs 37.0us
-//!   against 150us. Read as a line through those two points that is 0.25us per row per
-//!   operation, down from 0.45us before the index rewrite, over a fixed cost of ~24us. The
-//!   linear term does not go away: the source of a keyed list is a `Computed<Vec<T>>`, so
-//!   reading it copies the vector and the order has to be walked to be diffed. What is left
-//!   to remove is the constant, not the shape.
+//! - **One-row list edits still scale with the list, but barely.** Appending one row emits the
+//!   same 28 commands whether the list holds 50 rows or 500, and since rows are refreshed by
+//!   name it costs 17us against 35us: 0.04us per row per operation, down from 0.25us in the
+//!   table, over a fixed cost of ~15us. The linear term does not go away: the source of a keyed
+//!   list is a `Computed<Vec<T>>`, so reading it copies the vector and the order has to be walked
+//!   to be diffed.
 //! - **Batching saves flushes, not commands.** `dash-tick-all` emits exactly 200x what
 //!   `dash-tick-one` emits, but at 130us against 4.0us x 200 = 800us it is six times
 //!   faster, because it is one transaction and therefore one flush.

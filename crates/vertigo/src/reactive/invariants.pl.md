@@ -109,6 +109,9 @@ Upuść ostatni uchwyt węzła — węzeł znika.
 
 Brudny węzeł jest gotowy, gdy żaden z jego rodziców nie jest już brudny.
 Dzieci są oznaczane jako brudne tylko wtedy, gdy wartość rodzica się zmieniła.
+Biblioteka ma jeden wyjątek: compute może sam oznaczyć węzeł, który jest pod nim (`mark_stale`),
+i wtedy jego własna wartość nie musi się zmienić. Dzięki temu lista z kluczami odświeża tylko te
+wiersze, których element się zmienił, a nie wszystkie przy każdej zmianie listy.
 Jeśli compute czyta rodzica, który jeszcze jest nieaktualny, ten rodzic jest odświeżany najpierw.
 Jeśli zostają brudne węzły i żaden nie jest gotowy, albo węzeł jest odświeżany w trakcie
 własnego odświeżania — jest cykl, program panikuje.
