@@ -7,7 +7,7 @@ import { CommandCursor, Tag, decodeCommands, readNames } from "./dom_wire";
 import { MapNodes } from "./map_nodes";
 import { ModuleControllerType } from "../../../wasm_init";
 import { Metadata } from "../../metadata";
-import { Namespaces, localName } from "./namespaces";
+import { HTML, Namespaces, byName, localName } from "./namespaces";
 import { LazyCanvases } from "../canvas_lazy";
 import type { Told } from "../canvas";
 import { LazyGpus } from "../gpu_lazy";
@@ -212,7 +212,17 @@ export class DriverDom {
         const autofocusName = indexOfName(names, 'autofocus');
         const anchorName = indexOfName(names, 'a');
         const svgAnchorName = indexOfName(names, 'svg:a');
-        const localNames = names.map(localName);
+
+        // Not with `map`. Once V8 has compiled it into this function, it makes an array of another
+        // kind than it did before, which the code compiled for the loop below isn't made for: V8
+        // threw that code away three times over, just as a page builds itself.
+        const localNames: Array<string> = [];
+        const htmlNames: Array<boolean> = [];
+        const mathml = this.namespaces.hasMathml(names);
+        for (const name of names) {
+            localNames.push(localName(name));
+            htmlNames.push(!mathml && byName(name) === HTML);
+        }
 
         const setFocus: Set<number> = new Set();
 
@@ -226,8 +236,7 @@ export class DriverDom {
         // Applying a command is guarded per command, exactly as it was before this format
         // existed: one missing node id is logged and the rest of the batch still lands.
         try {
-            // Read ahead: an element is created before the batch tells where it goes
-            const namespaceOf = this.namespaces.read(cursor.copy(), names);
+            let namespaceOf: ((id: number) => string) | null = null;
 
             while (!cursor.isEmpty()) {
                 const tag = cursor.byte();
@@ -237,8 +246,12 @@ export class DriverDom {
                         const id = cursor.varint();
                         const name = cursor.varint();
                         const isAnchor = name === anchorName || name === svgAnchorName;
+                        // Read ahead: an element is created before the batch tells where it goes
+                        const namespace = htmlNames[name]
+                            ? HTML
+                            : (namespaceOf ??= this.namespaces.read(cursor.copy(), names, htmlNames, id, name))(id);
                         try {
-                            this.createNode(id, localNames[name] ?? '', isAnchor, namespaceOf?.(id));
+                            this.createNode(id, localNames[name] ?? '', isAnchor, namespace);
                         } catch (error) { applyFailed(error, 'CreateNode'); }
                         break;
                     }
@@ -398,7 +411,7 @@ export class DriverDom {
         scrollToPendingFragment();
     }
 
-    private createNode(id: number, name: string, isAnchor: boolean, namespace: string | undefined) {
+    private createNode(id: number, name: string, isAnchor: boolean, namespace: string) {
         // Root nodes (html/head/body) already exist in the real DOM
         if (id === 1 || id === 2 || id === 3) {
             return;
@@ -408,10 +421,9 @@ export class DriverDom {
             return;
         }
 
-        // Without a namespace it's HTML, see `Namespaces.read`
-        const node = namespace
-            ? document.createElementNS(namespace, name)
-            : document.createElement(name);
+        const node = namespace === HTML
+            ? document.createElement(name)
+            : document.createElementNS(namespace, name);
         this.nodes.set(id, node);
 
         if (isAnchor) {

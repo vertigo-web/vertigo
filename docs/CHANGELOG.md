@@ -1,6 +1,16 @@
 <!-- markdownlint-configure-file { "no-duplicate-heading": { "siblings_only": true } } -->
 
 <!-- markdownlint-disable-next-line first-line-h1 -->
+## Unreleased
+
+### Performance
+
+* `render_list`, `render_list_memo`, `render_resource_list_memo` and `keyed_computed_list`: a change
+  of the list refreshes only the rows whose item changed. Adding or removing one row of 500 is
+  almost four times faster.
+* Changing a page with an `<svg>` is up to 8% faster, as fast as changing one without. The first
+  render of a long list is 4% faster on any page.
+
 ## 0.15.4 - 2026-12-31
 
 ### Added

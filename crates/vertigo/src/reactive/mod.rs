@@ -19,6 +19,7 @@ mod value;
 
 pub use by_rc::ByRc;
 pub use computed::Computed;
+pub(crate) use computed::WeakComputed;
 pub use context::Context;
 pub use drop_resource::DropResource;
 pub use graph::{Graph, GraphId};
